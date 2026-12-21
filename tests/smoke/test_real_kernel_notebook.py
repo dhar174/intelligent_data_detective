@@ -1728,6 +1728,7 @@ from tests.unit.test_native_completion import (
     test_viz_worker_delivers_complete_spec_and_explicit_python_binding,
     test_viz_repeated_python_errors_stop_before_recursion,
     test_viz_worker_scope_is_current_assignment_not_pipeline_or_perfection,
+    test_viz_missing_completion_after_owned_preview,
     test_viz_unchanged_nonempty_retrieval_stops_without_completion,
     test_viz_new_preview_paging_and_figure_are_retrieval_progress,
     test_viz_required_custom_features_and_child_status_complete_natively,
@@ -1802,6 +1803,10 @@ with pytest.MonkeyPatch.context() as mp:
     stale_case = base / "nonempty-retrieval-loop"
     stale_case.mkdir()
     test_viz_unchanged_nonempty_retrieval_stops_without_completion(stale_case, "get_visualization")
+    for decision in ("empty", "second-empty"):
+        preview_case = base / ("owned-preview-" + decision)
+        preview_case.mkdir()
+        test_viz_missing_completion_after_owned_preview(preview_case, mp, decision)
     feature_case = base / "required-feature-native-completion"
     feature_case.mkdir()
     test_viz_required_custom_features_and_child_status_complete_natively(feature_case, mp, False)

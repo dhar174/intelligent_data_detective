@@ -3148,6 +3148,8 @@ def apply_cp5_visualization_assignment_patch(cells):
 
     @wrap_model_call
     def visualization_python_progress(request, handler):
+        import json as _viz_json
+
         messages = list(request.state.get("messages") or [])
         start = max((i for i, m in enumerate(messages)
                      if isinstance(m, HumanMessage) and m.name == "runtime_context"), default=-1)
@@ -3158,6 +3160,19 @@ def apply_cp5_visualization_assignment_patch(cells):
         rendered_pngs = set()
         feedback_message = None
         terminal_path = None
+        preview_digest = None
+
+        def verified_assignment(digest):
+            if not digest or start < 0:
+                return None, None
+            context = _viz_json.loads(messages[start].content)
+            path = context.get("custom_plot_output_path")
+            spec = context.get("assigned_spec")
+            if (isinstance(spec, dict) and spec.get("viz_id")
+                    and assigned_png_digest(path, request.state) == digest):
+                return path, spec
+            return None, None
+
         retrieval_tools = {"list_visualizations", "get_visualization", "read_file",
                            "list_available_files", "get_dataframe_schema", "get_column_names"}
         calls = {call.get("id"): call.get("name")
@@ -3180,6 +3195,10 @@ def apply_cp5_visualization_assignment_patch(cells):
                 ))
             )
             unchanged_png = is_python and not error and artifact.get("idd_unchanged_owned_png_sha256")
+            if (message.name == "get_visualization" and message.status == "success"
+                    and artifact.get("idd_owned_preview_png_sha256")):
+                # Only the scoped inspection tool stamps a preview of this assignment's custom PNG.
+                preview_digest = artifact["idd_owned_preview_png_sha256"]
             render_digest = artifact.get("idd_owned_builtin_render_sha256")
             if render_digest and render_digest not in rendered_pngs:
                 rendered_pngs.add(render_digest)
@@ -3188,7 +3207,7 @@ def apply_cp5_visualization_assignment_patch(cells):
                 retrieval_seen.clear()
                 continue
             if message.name in retrieval_tools or unchanged_png or render_digest:
-                import hashlib as _viz_hashlib, json as _viz_json
+                import hashlib as _viz_hashlib
                 if render_digest:
                     # Built-in render paths are unique even for identical images.
                     retrieval_redundant += 1
@@ -3207,13 +3226,9 @@ def apply_cp5_visualization_assignment_patch(cells):
                     retrieval_seen.add(fingerprint)
                 if retrieval_redundant >= 3:
                     terminal_digest = unchanged_png or artifact.get("idd_owned_preview_png_sha256")
-                    if terminal_digest and message is messages[-1] and start >= 0:
-                        context = _viz_json.loads(messages[start].content)
-                        path = context.get("custom_plot_output_path")
-                        spec = context.get("assigned_spec")
-                        if (isinstance(spec, dict) and spec.get("viz_id")
-                                and assigned_png_digest(path, request.state) == terminal_digest):
-                            terminal_path = path
+                    if message is messages[-1]:
+                        terminal_path, spec = verified_assignment(terminal_digest)
+                        if terminal_path is not None:
                             feedback_message = message
                             break
                     raise ValueError(
@@ -3283,17 +3298,62 @@ def apply_cp5_visualization_assignment_patch(cells):
                 tool for tool in request.tools if tool.name not in paused_tools
             ]
             request = request.override(messages=revised, tools=actions)
+
+        def provider_blocked(reply):
+            metadata = reply.response_metadata
+            if (reply.additional_kwargs.get("refusal")
+                    or metadata.get("status") not in (None, "completed")
+                    or metadata.get("incomplete_details")
+                    or metadata.get("finish_reason") in ("length", "content_filter")):
+                return True
+            return isinstance(reply.content, list) and any(
+                isinstance(block, dict) and (
+                    block.get("type") == "refusal"
+                    or (block.get("type") == "function_call"
+                        and block.get("status") not in (None, "completed"))
+                )
+                for block in reply.content
+            )
+
         response = handler(request)
+        omitted_reply = None
+        # A tool-free reply can end create_agent without its ToolStrategy result.
+        # Offer one native decision only after an owned preview, never on the
+        # existing terminal request or on a malformed call or provider refusal.
+        if (terminal_path is None and preview_digest
+                and response.structured_response is None and len(response.result) == 1):
+            reply = response.result[0]
+            if (isinstance(reply, AIMessage) and not reply.tool_calls and not reply.invalid_tool_calls
+                    and not provider_blocked(reply)):
+                terminal_path, spec = verified_assignment(preview_digest)
+                if terminal_path is not None:
+                    omitted_reply = reply
+                    terminal_digest = preview_digest
+                    decision = HumanMessage(name="visualization_completion", content=(
+                        "Your reply did not call VisualizationResults. Submit exactly one native "
+                        f"VisualizationResults for assigned ID {spec['viz_id']} and verified PNG {terminal_path}. "
+                        "If the figure does not meet the assignment, return unfinished with the blocker. "
+                        "The saved file alone does not establish completion."
+                    ))
+                    response = handler(request.override(
+                        messages=[*request.messages, omitted_reply, decision], tools=[]
+                    ))
+        # A parseable tool call can still be part of a refused or truncated response.
+        assistant = next(iter(response.result), None)
+        if ((preview_digest or terminal_path is not None)
+                and isinstance(assistant, AIMessage) and assistant.tool_calls
+                and provider_blocked(assistant)):
+            raise ValueError("Visualization worker received a refused or incomplete tool response.")
         if terminal_path is not None:
-            assistant = next(iter(response.result), None)
             result = response.structured_response
             if (not isinstance(result, VisualizationResults)
                     or not isinstance(assistant, AIMessage) or assistant.invalid_tool_calls
                     or len(assistant.tool_calls) != 1
                     or assistant.tool_calls[0]["name"] != "VisualizationResults"):
+                reason = ("Visualization worker" if omitted_reply is not None
+                          else "Visualization repeated unchanged retrieval results and")
                 raise ValueError(
-                    "Visualization repeated unchanged retrieval results and did not return "
-                    "one native VisualizationResults on the final completion request."
+                    f"{reason} did not return one native VisualizationResults on the final completion request."
                 )
             if result.finished_this_task and (
                 len(result.visualizations) != 1
@@ -3304,6 +3364,11 @@ def apply_cp5_visualization_assignment_patch(cells):
                 or assigned_png_digest(terminal_path, request.state) != terminal_digest
             ):
                 raise ValueError("Final VisualizationResults must identify the verified assigned PNG.")
+            if omitted_reply is not None:
+                # Preserve the original turn, its usage and the correction in request order.
+                response = _viz_replace_response(
+                    response, result=[omitted_reply, decision, *response.result]
+                )
         return response
 
     tool_descriptions = "\\n".join(''', patch_id="visualization bounded Python error progress")
