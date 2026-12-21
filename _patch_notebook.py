@@ -2566,6 +2566,79 @@ def _cp5_validated_figure_path(raw_path, state):
         cells[index]["execution_count"] = None
 
 
+def apply_cp5_budget_boundary_patch(cells):
+    """Keep executable model input out of the credentialed proof kernel."""
+    tools_source = join_source(cells[32]["source"])
+    blocked = {"python_repl_tool", "delete_rows", "search_web_for_context", "load_multiple_files"}
+    definitions = {
+        node.name: node for node in ast.parse(tools_source).body
+        if isinstance(node, ast.FunctionDef) and node.name in blocked
+    }
+    if definitions.keys() != blocked:
+        raise RequiredPatchError("CP5 budget tool definitions changed")
+    lines = tools_source.splitlines(keepends=True)
+    for node in sorted(definitions.values(), key=lambda node: node.lineno, reverse=True):
+        first_statement = node.body[1] if ast.get_docstring(node) is not None else node.body[0]
+        lines.insert(first_statement.lineno - 1, "    _cp5_refuse_dynamic_tool()\n")
+    cells[32]["source"] = (
+        """import sys as _cp5_sys
+
+_cp5_budget_policy = _cp5_sys.modules.get("idd_proof_budget")
+
+
+def _cp5_budget_boundary_active():
+    return _cp5_budget_policy is not None and _cp5_budget_policy.kernel_boundary_active()
+
+
+def _cp5_refuse_dynamic_tool():
+    if _cp5_budget_policy is not None:
+        _cp5_budget_policy.refuse_dynamic_tool()
+
+"""
+        + "".join(lines)
+        + """
+
+if _cp5_budget_boundary_active():
+    _cp5_unavailable_tools = {
+        "python_repl_tool", "delete_rows", "search_web_for_context", "load_multiple_files"
+    }
+    for _cp5_tool_group in (
+        analyst_tools, init_analyst_tools, data_cleaning_tools, file_writer_tools,
+        visualization_tools, report_generator_tools,
+    ):
+        _cp5_tool_group[:] = [
+            tool for tool in _cp5_tool_group if tool.name not in _cp5_unavailable_tools
+        ]
+"""
+    )
+    # The graph display is optional. Render the graph definition locally in
+    # strict mode, since draw_mermaid_png uses a remote renderer by default.
+    cells[63]["source"] = replace_required(
+        join_source(cells[63]["source"]),
+        "    display(Image(data_detective_graph.get_graph().draw_mermaid_png(max_retries=2, retry_delay=2.0)))",
+        "    if _cp5_budget_boundary_active():\n"
+        "        print(data_detective_graph.get_graph().draw_mermaid())\n"
+        "    else:\n"
+        "        display(Image(data_detective_graph.get_graph().draw_mermaid_png(max_retries=2, retry_delay=2.0)))",
+        patch_id="CP5 local graph display",
+    )
+    cells[57]["source"] = replace_required(
+        join_source(cells[57]["source"]),
+        "    vis_vars[\"visualization_task\"] = task\n",
+        "    if _cp5_budget_boundary_active():\n"
+        "        task += (\n"
+        "            '\\nStrict proof only provides the listed built-in plotting tools. '\n"
+        "            'Use those tools and report any required feature they cannot produce as a blocker.'\n"
+        "        )\n"
+        "    vis_vars[\"visualization_task\"] = task\n",
+        patch_id="CP5 strict visualization tool guidance",
+    )
+    for index in (32, 57, 63):
+        ast.parse(join_source(cells[index]["source"]))
+        cells[index]["outputs"] = []
+        cells[index]["execution_count"] = None
+
+
 def apply_cp5_repl_isolation_patch(cells):
     """Give each serialized REPL call a fresh, coherent Python namespace."""
     source = join_source(cells[32]["source"])
@@ -4131,8 +4204,9 @@ def main():
             # The canonical renderer emits inline Markdown images. Preserve
             # captions, optional titles, and literal image examples in code.
             markdown_image = (
-                r"(?m)(?P<code>^[ ]{0,3}(?P<fence>\x60{3,}|~{3,})[^\r\n]*\r?\n"
-                r"[\s\S]*?(?:^[ ]{0,3}(?P=fence)[ \t]*\r?$|\Z)|"
+                r"(?m)(?P<code>^[ ]{0,3}(?:(?P<backticks>\x60{3,})[^\x60\r\n]*|"
+                r"(?P<tildes>~{3,})[^\r\n]*)\r?\n"
+                r"[\s\S]*?(?:^[ ]{0,3}(?(backticks)(?P=backticks)\x60*|(?P=tildes)~*)[ \t]*\r?$|\Z)|"
                 r"(?P<ticks>\x60+)[^\r\n]*?(?P=ticks))|"
                 r"(?<!\\)!\[[^\]\r\n]*\]\((?P<ref>[^\s)]+)"
                 r"(?:[ \t]+(?P<title>[\x22\x27])[^\r\n]*?(?P=title))?\)"
@@ -19137,6 +19211,7 @@ def main():
     apply_cp5_file_writer_content_patch(cells)
     apply_cp5_evaluator_image_context_patch(cells)
     apply_cp5_revision_retention_patch(cells)
+    apply_cp5_budget_boundary_patch(cells)
 
     # Assert invariant cell count before saving
     if len(cells) != 99:

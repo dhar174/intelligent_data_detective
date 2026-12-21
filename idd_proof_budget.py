@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from contextlib import closing
+from contextvars import ContextVar
 from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
+import socket
 import sqlite3
+import sys
 from threading import Lock
 
 import httpx
@@ -29,6 +32,60 @@ EMBEDDING_RATE = 22
 RESPONSES = "/v1/responses"
 EMBEDDINGS = "/v1/embeddings"
 API_URL = "https://api.openai.com"
+KERNEL_BOUNDARY = "fixed-tools-and-reserved-transport-v1"
+
+_transport_ledger = ContextVar("idd_reserved_transport", default=None)
+_kernel_ledger = None
+
+
+def kernel_boundary_active():
+    return _kernel_ledger is not None
+
+
+def refuse_dynamic_tool():
+    if _kernel_ledger is not None:
+        raise _kernel_ledger.fail("BUDGET_DYNAMIC_TOOL_REFUSED")
+
+
+def install_kernel_boundary(ledger):
+    """Gate Python network and process operations in the pinned kernel."""
+    global _kernel_ledger
+    if _kernel_ledger is not None:
+        raise ledger.fail("BUDGET_KERNEL_BOUNDARY_ALREADY_INSTALLED")
+
+    probe = object()
+    installed = False
+
+    def guard(event, args):
+        nonlocal installed
+        if event == "idd.proof.audit_probe" and args == (probe,):
+            installed = True
+        elif event in {
+            "subprocess.Popen", "os.system", "os.startfile", "os.startfile/2",
+            "os.exec", "os.spawn", "os.posix_spawn", "os.fork", "os.forkpty",
+        }:
+            raise ledger.fail("BUDGET_PROCESS_REFUSED")
+        elif event == "socket.getaddrinfo":
+            # asyncio may resolve on a worker thread. Only the fixed provider
+            # hostname may be resolved. Opening a connection is gated below.
+            if args[0] not in ("api.openai.com", b"api.openai.com"):
+                raise ledger.fail("BUDGET_NETWORK_REFUSED")
+        elif event in {"socket.gethostbyname", "socket.gethostbyname_ex",
+                       "socket.gethostbyaddr", "socket.getnameinfo",
+                       "socket.sendto", "socket.sendmsg"}:
+            raise ledger.fail("BUDGET_NETWORK_REFUSED")
+        elif (
+            event == "socket.connect"
+            or event == "socket.__new__" and args[1] in (socket.AF_INET, socket.AF_INET6)
+        ):
+            if _transport_ledger.get() is not ledger:
+                raise ledger.fail("BUDGET_NETWORK_REFUSED")
+
+    sys.addaudithook(guard)
+    sys.audit("idd.proof.audit_probe", probe)
+    if not installed:
+        raise ledger.fail("BUDGET_KERNEL_BOUNDARY_UNAVAILABLE")
+    _kernel_ledger = ledger
 
 
 class BudgetError(ProofError):
@@ -456,7 +513,11 @@ class BudgetTransport(httpx.BaseTransport):
         bounded, reservation, streamed = admitted_request(self.ledger, request)
         response = None
         try:
-            response = self.inner.handle_request(bounded)
+            token = _transport_ledger.set(self.ledger)
+            try:
+                response = self.inner.handle_request(bounded)
+            finally:
+                _transport_ledger.reset(token)
             check_headers(self.ledger, response, streamed)
             if streamed:
                 response.stream = SyncEvents(
@@ -484,7 +545,11 @@ class AsyncBudgetTransport(httpx.AsyncBaseTransport):
         bounded, reservation, streamed = admitted_request(self.ledger, request)
         response = None
         try:
-            response = await self.inner.handle_async_request(bounded)
+            token = _transport_ledger.set(self.ledger)
+            try:
+                response = await self.inner.handle_async_request(bounded)
+            finally:
+                _transport_ledger.reset(token)
             check_headers(self.ledger, response, streamed)
             if streamed:
                 response.stream = AsyncEvents(
@@ -567,11 +632,13 @@ def install_kernel_guard(receipt):
         raise BudgetError("BUDGET_RECEIPT_ALREADY_EXISTS")
     ledger = Ledger(path)
     install_sdk_guard(ledger)
+    install_kernel_boundary(ledger)
     module = Path(__file__).resolve()
     return {
         "policy": POLICY,
         "limit_nanousd": ledger.limit,
         "sdk_max_retries": 0,
+        "kernel_boundary": KERNEL_BOUNDARY,
         "module_path": str(module),
         "module_sha256": hashes(module.read_bytes())["raw_sha256"],
     }

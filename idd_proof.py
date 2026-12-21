@@ -851,7 +851,9 @@ async def execute_strict(
                 current_stage = "identity"
                 await attest(client, "identity")
                 if budget_guard:
-                    from idd_proof_budget import ATTEMPT_NANOUSD, POLICY, read_receipt
+                    from idd_proof_budget import (
+                        ATTEMPT_NANOUSD, KERNEL_BOUNDARY, POLICY, read_receipt,
+                    )
 
                     current_stage = "budget_guard"
                     budget_path = evidence.directory / "budget.json"
@@ -865,6 +867,7 @@ async def execute_strict(
                         "policy": POLICY,
                         "limit_nanousd": ATTEMPT_NANOUSD,
                         "sdk_max_retries": 0,
+                        "kernel_boundary": KERNEL_BOUNDARY,
                         "module_path": str(guard_module),
                         "module_sha256": hashes(guard_module.read_bytes())["raw_sha256"],
                     }:

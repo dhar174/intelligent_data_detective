@@ -175,6 +175,67 @@ def test_budget_refusal_stops_even_if_notebook_catches_it(tmp_path):
     assert receipt["failure"] == "BUDGET_ENDPOINT_OR_RETRY_REFUSED"
 
 
+@pytest.mark.parametrize(("probe", "refusal"), [
+    ("socket.socket()", "BUDGET_NETWORK_REFUSED"),
+    ("sys.audit('subprocess.Popen', 'test-only', (), None, None)", "BUDGET_PROCESS_REFUSED"),
+    ("refuse_dynamic_tool()", "BUDGET_DYNAMIC_TOOL_REFUSED"),
+])
+def test_kernel_boundary_latches_unreserved_activity(tmp_path, probe, refusal):
+    error, result, workspace, evidence = execute(
+        tmp_path,
+        [
+            "import socket, sys\n"
+            "from idd_proof_budget import kernel_boundary_active, refuse_dynamic_tool\n"
+            "assert kernel_boundary_active()\n"
+            f"try:\n    {probe}\nexcept RuntimeError:\n    pass\n",
+            "from pathlib import Path\nPath('NEXT_CELL').touch()",
+        ],
+        budget_guard=True,
+    )
+    assert str(error) == "BUDGET_GUARD_STOPPED"
+    assert result["budget_guard"]["kernel_boundary"] == "fixed-tools-and-reserved-transport-v1"
+    assert result["kernel_cleanup"] == "CONTEXT_CLOSED"
+    assert not (workspace / "NEXT_CELL").exists()
+    receipt = json.loads((evidence / "budget.json").read_bytes())
+    assert receipt["admitted_requests"] == 0
+    assert receipt["failure"] == refusal
+
+
+def test_kernel_boundary_admits_reserved_sync_and_async_sdk_requests(tmp_path):
+    source = """
+import json
+from pathlib import Path
+import socket
+import httpx
+from openai import AsyncOpenAI, OpenAI
+
+def mock_provider(request):
+    receipt = json.loads(Path('../evidence/budget.json').read_bytes())
+    assert receipt['pending_requests'] == 1 and receipt['reserved_nanousd'] > 0
+    # Exercise the actual socket audit event without connecting to a host.
+    with socket.socket():
+        pass
+    model = json.loads(request.content)['model']
+    return httpx.Response(200, json={
+        'model': model, 'object': 'list',
+        'data': [{'object': 'embedding', 'index': 0, 'embedding': [0.0] * 1536}],
+        'usage': {'prompt_tokens': 1, 'total_tokens': 1},
+    })
+
+sync_client = OpenAI(api_key='synthetic-canary')
+async_client = AsyncOpenAI(api_key='synthetic-canary')
+sync_client._client._transport.inner = httpx.MockTransport(mock_provider)
+async_client._client._transport.inner = httpx.MockTransport(mock_provider)
+sync_client.embeddings.create(model='text-embedding-3-small', input='offline', encoding_format='float')
+await async_client.embeddings.create(model='text-embedding-3-small', input='offline', encoding_format='float')
+"""
+    error, result, _, _ = execute(tmp_path, [source], budget_guard=True)
+    assert error is None, error
+    assert result["budget_guard"]["admitted_requests"] == 2
+    assert result["budget_guard"]["settled_upper_nanousd"] == 44
+    assert result["budget_guard"]["pending_requests"] == 0
+
+
 def test_generated_post_stream_review_runs_without_dumping_payloads(tmp_path):
     repo = Path(__file__).resolve().parents[2]
     notebook = json.loads(

@@ -109,10 +109,23 @@ allows HTTPS POSTs to the default OpenAI Responses and embeddings endpoints
 only. It accepts text and inline images in local visualization tool results.
 It rejects alternate endpoints, hosted tools, remote image references,
 background work, non-Standard tiers, cache breakpoints, and SDK retries.
-Notebook-defined function tools execute locally. The kernel guard also refuses
-Tavily client construction and disables the embedding client's implicit
-tokenizer download. The local-model branch is inactive at the pinned revision.
-The validators run in a separate credential-free process.
+Strict mode removes the Python REPL, the pandas expression-based row deletion
+tool, web search, and unrestricted multi-file loading from the model's tools.
+Their entry points also refuse calls in the strict kernel. Analysis, cleaning,
+and visualization use the remaining structured tools. Report an unmet plot
+requirement as a blocker if the built-in plots cannot produce it. The optional
+graph preview prints Mermaid source locally in strict mode.
+
+The kernel attests a Python audit hook before the first production cell. It
+blocks child process execution and refuses Python internet-socket creation and
+connection outside the reserved transport. DNS resolution is restricted to the fixed
+provider hostname. The transport reserves the request before entering that
+scope. Refusals latch in the ledger even if a notebook cell catches the error.
+The kernel guard also refuses Tavily client construction and disables the
+embedding client's implicit tokenizer download. This boundary assumes the pinned
+notebook and dependencies are trusted. It does not sandbox native code or arbitrary
+Python executed outside the supported tool surface. The local-model branch is
+inactive in strict proof, and validators run in a credential-free process.
 
 The campaign database atomically claims up to two launches at $5 each,
 with a $10 total ceiling.

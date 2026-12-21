@@ -131,7 +131,8 @@ def load_native(base, *, middleware=False):
         builtins=builtins,
     )
     ns.update(base64=base64, hashlib=hashlib)
-    execute_definitions(ns, 32, {"_encode_preview"})
+    ns["_cp5_budget_policy"] = None
+    execute_definitions(ns, 32, {"_encode_preview", "_cp5_budget_boundary_active"})
     for value in (
         create_agent,
         AgentState,
