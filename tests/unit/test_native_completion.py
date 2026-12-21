@@ -1308,6 +1308,287 @@ def test_assigned_worker_inspects_its_real_png_without_sibling_inventory(
     assert len(model._requests) == 5
 
 
+@pytest.mark.parametrize(
+    "case",
+    [
+        "empty",
+        "prose",
+        "normal",
+        "no-preview",
+        "missing",
+        "changed-before",
+        "changed-during",
+        "wrong-id",
+        "sibling",
+        "unfinished",
+        "malformed",
+        "second-empty",
+        "invalid-call",
+        "refusal",
+        "refusal-block",
+        "incomplete",
+        "native-error",
+    ],
+)
+def test_viz_missing_completion_after_owned_preview(tmp_path, monkeypatch, case):
+    from tests.unit.test_figure_provenance import apply_join, plot_namespace
+
+    ns = plot_namespace(tmp_path, monkeypatch)
+    runtime = ns["RUNTIME"]
+    runtime.viz_dir.mkdir(parents=True, exist_ok=True)
+    spec = (
+        analysis_insights()
+        .recommended_visualizations[1]
+        .model_copy(
+            update=dict(
+                x="gross",
+                y="net",
+                columns=["gross", "net"],
+                title="Gross vs net",
+                viz_instructions="Plot gross against net.",
+                description="Gross vs net",
+            )
+        )
+    )
+    writes = []
+    ns["update_memory_with_kind"] = lambda *a, **kw: writes.append(kw)
+
+    class ScatterModel(ControlledChatModel):
+        def _generate(self, messages, **kwargs):
+            context = json.loads(
+                next(
+                    m.content for m in reversed(messages) if m.name == "runtime_context"
+                )
+            )
+            path = Path(context["custom_plot_output_path"])
+            stage = len(self._requests)
+            if stage == 0:
+                code = (
+                    "import matplotlib.pyplot as plt\n"
+                    "fig, ax = plt.subplots()\nax.scatter(df['gross'], df['net'])\n"
+                    f"fig.savefig({path.as_posix()!r})\nplt.close(fig)\nprint({path.as_posix()!r})"
+                )
+                call = {
+                    "name": "python_repl_tool",
+                    "args": {"df_id": spec.df_id, "code": code},
+                }
+            elif stage == 1:
+                assert path.is_file()
+                call = {
+                    "name": "get_visualization",
+                    "args": {
+                        "visualization_id": spec.viz_id,
+                        "include_preview": case != "no-preview",
+                    },
+                }
+            elif stage == 2 and case != "normal":
+                preview = messages[-1]
+                assert isinstance(preview, ToolMessage) and preview.status == "success"
+                if case != "no-preview":
+                    assert (
+                        preview.artifact["idd_owned_preview_png_sha256"]
+                        == hashlib.sha256(path.read_bytes()).hexdigest()
+                    )
+                if case == "missing":
+                    path.unlink()
+                if case == "changed-before":
+                    Image.new("RGB", (16, 16), "blue").save(path)
+                if case in ("invalid-call", "refusal", "refusal-block", "incomplete"):
+                    self._requests.append(messages)
+                    rejected = AIMessage(content="")
+                    if case == "invalid-call":
+                        rejected.invalid_tool_calls = [
+                            dict(
+                                name="VisualizationResults",
+                                args="{",
+                                id="bad",
+                                error="invalid",
+                            )
+                        ]
+                    elif case == "refusal-block":
+                        rejected.content = [{"type": "refusal", "refusal": "Refused"}]
+                    elif case == "incomplete":
+                        rejected.response_metadata["status"] = "incomplete"
+                    else:
+                        rejected.additional_kwargs["refusal"] = "Refused"
+                    return ChatResult(generations=[ChatGeneration(message=rejected)])
+                call = {"content": "Saved the chart." if case == "prose" else ""}
+            else:
+                assert stage == (2 if case == "normal" else 3)
+                if stage == 3:
+                    assert {t.name for t in self._bindings[-1]} == {
+                        "VisualizationResults"
+                    }
+                    assert self._binding_kwargs[-1]["tool_choice"] == "any"
+                    assert path.as_posix() in str(messages[-1].content)
+                    assert spec.viz_id in str(messages[-1].content)
+                    assert "unfinished" in str(messages[-1].content)
+                    if case == "native-error":
+                        raise RuntimeError("controlled native failure")
+                if case == "changed-during":
+                    Image.new("RGB", (16, 16), "red").save(path)
+                if case == "sibling":
+                    other = path.with_name("sibling.png")
+                    other.write_bytes(path.read_bytes())
+                    path = other
+                item = idd_state.DataVisualization(
+                    **FLAGS,
+                    path=path.as_posix(),
+                    visualization_type="scatter",
+                    visualization_id="other" if case == "wrong-id" else spec.viz_id,
+                    visualization_title=spec.title,
+                    visualization_style="default",
+                    visualization_description=spec.description,
+                )
+                payload = idd_state.VisualizationResults(
+                    **FLAGS, visualizations=[item]
+                ).model_dump()
+                if case == "unfinished":
+                    payload.update(finished_this_task=False, visualizations=[])
+                call = {
+                    "name": "VisualizationResults",
+                    "args": {} if case == "malformed" else payload,
+                }
+                if case == "second-empty":
+                    call = {"content": ""}
+            self.scripted_responses.append(call)
+            return super()._generate(messages, **kwargs)
+
+    model = ScatterModel(response_name="VisualizationResults", payload={})
+    ns["visualization_orchestrator_llm"] = model
+    ns["visualization_agent"] = ns["create_visualization_agent"]([spec.df_id])
+    state = worker_state(tmp_path)
+    state.update(
+        viz_spec=spec, viz_specs=[spec], artifacts_path=str(runtime.artifacts_dir)
+    )
+    state["_config"]["configurable"]["runtime"] = runtime
+    if case in ("empty", "prose", "normal"):
+        out = ns["viz_worker"](state)
+        assert len(writes) == 1
+        joined = apply_join({**state, **out}, ns["viz_join"]({**state, **out}))
+        (figure,) = joined["visualization_results"].visualizations
+        assert figure.visualization_id == spec.viz_id and Path(figure.path).is_file()
+        assert joined["visualization_complete"]
+        assert model._emitted[-1] == "VisualizationResults"
+        assert len(model._requests) == (3 if case == "normal" else 4)
+        saved = ns["visualization_agent"].get_state(state["_config"]).values
+        assert (
+            saved["structured_response"].visualizations[0].visualization_id
+            == spec.viz_id
+        )
+        if case != "normal":
+            previous, final, receipt = saved["messages"][-3:]
+            assert isinstance(previous, AIMessage) and not previous.tool_calls
+            assert previous.content == ("Saved the chart." if case == "prose" else "")
+            assert final.tool_calls[0]["id"] == receipt.tool_call_id
+            assert receipt.name == "VisualizationResults"
+    else:
+        no_retry = case in (
+            "no-preview",
+            "missing",
+            "changed-before",
+            "invalid-call",
+            "refusal",
+            "refusal-block",
+            "incomplete",
+        )
+        error = RuntimeError if case == "native-error" else ValueError
+        expected = {
+            "native-error": "controlled native failure",
+            "unfinished": "did not complete its required figures",
+            "second-empty": "one native VisualizationResults",
+            "malformed": "one native VisualizationResults",
+        }.get(
+            case,
+            (
+                "no canonical structured response"
+                if no_retry
+                else "must identify the verified assigned PNG"
+            ),
+        )
+        with pytest.raises(error, match=expected):
+            ns["viz_worker"](state)
+        assert len(model._bindings) == (3 if no_retry else 4)
+        assert not writes and not state["viz_results"] and not state["viz_paths"]
+
+
+def test_viz_parallel_completion_cannot_claim_sibling_preview(tmp_path, monkeypatch):
+    from threading import Barrier
+    from idd_graph import assign_viz_workers
+    from tests.unit.test_figure_provenance import plot_namespace
+
+    ns = plot_namespace(tmp_path, monkeypatch)
+    runtime = ns["RUNTIME"]
+    runtime.viz_dir.mkdir(parents=True, exist_ok=True)
+    specs = analysis_insights().recommended_visualizations
+    paths = {}
+    inspected = Barrier(2, timeout=20)
+
+    class ParallelModel(ControlledChatModel):
+        def _generate(self, messages, **kwargs):
+            ctx = json.loads(
+                next(m.content for m in messages if m.name == "runtime_context")
+            )
+            vid = ctx["assigned_spec"]["viz_id"]
+            path = Path(ctx["custom_plot_output_path"])
+            if vid not in paths:
+                # Identical image bytes must not make the two reserved paths interchangeable.
+                Image.new("RGB", (16, 16), "blue").save(path)
+                paths[vid] = path
+                call = dict(
+                    name="get_visualization",
+                    id=vid,
+                    args=dict(visualization_id=vid, include_preview=True),
+                )
+            elif isinstance(messages[-1], ToolMessage):
+                assert messages[-1].artifact["idd_owned_preview_png_sha256"]
+                inspected.wait()
+                return ChatResult(
+                    generations=[ChatGeneration(message=AIMessage(content=""))]
+                )
+            else:
+                assert path.as_posix() in messages[-1].content
+                other = next(p for k, p in paths.items() if k != vid)
+                assert other.as_posix() not in messages[-1].content
+                item = idd_state.DataVisualization(
+                    **FLAGS,
+                    path=other.as_posix(),
+                    visualization_id=vid,
+                    visualization_title="Sibling",
+                    visualization_description="Wrong path",
+                    visualization_type="scatter",
+                    visualization_style="default",
+                )
+                call = dict(
+                    name="VisualizationResults",
+                    id="final-" + vid,
+                    args=idd_state.VisualizationResults(
+                        **FLAGS, visualizations=[item]
+                    ).model_dump(),
+                )
+            return ChatResult(
+                generations=[
+                    ChatGeneration(message=AIMessage(content="", tool_calls=[call]))
+                ]
+            )
+
+    model = ParallelModel(response_name="VisualizationResults", payload={})
+    ns["visualization_orchestrator_llm"] = model
+    ns["visualization_agent"] = ns["create_visualization_agent"](["retail-fixture"])
+    state = worker_state(tmp_path)
+    state["_config"]["configurable"]["runtime"] = runtime
+    state.update(viz_specs=specs, viz_tasks=[s.viz_instructions for s in specs])
+    sends = assign_viz_workers(state)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(ns["viz_worker"], send.arg) for send in sends]
+        for future in futures:
+            with pytest.raises(
+                ValueError, match="must identify the verified assigned PNG"
+            ):
+                future.result(timeout=30)
+    assert len(set(paths.values())) == 2 and len(model._bindings) == 6
+
+
 def test_viz_worker_scope_is_current_assignment_not_pipeline_or_perfection(tmp_path):
     class ScopeModel(ControlledChatModel):
         def _generate(self, messages, **kwargs):
@@ -1538,6 +1819,7 @@ def test_viz_successful_python_work_resets_retrieval_streak(tmp_path):
         "new_analysis",
         "terminal",
         "terminal_preview",
+        "terminal_empty",
         "terminal_unfinished",
         "terminal_wrong_path",
     ],
@@ -1681,6 +1963,8 @@ def test_viz_repeated_python_checks_of_unchanged_owned_png_are_bounded(
                         call["args"]["visualizations"][0]["path"] = sibling.as_posix()
                     elif decision == "repeat":
                         call = check
+                    elif decision == "terminal_empty":
+                        call = {"content": ""}
             self.scripted_responses.append(call)
             return super()._generate(messages, **kwargs)
 
@@ -1692,7 +1976,7 @@ def test_viz_repeated_python_checks_of_unchanged_owned_png_are_bounded(
         viz_spec=spec, viz_specs=[spec], artifacts_path=str(runtime.artifacts_dir)
     )
     state["_config"]["configurable"]["runtime"] = runtime
-    if decision == "repeat":
+    if decision in ("repeat", "terminal_empty"):
         with pytest.raises(
             ValueError, match="Visualization repeated unchanged retrieval"
         ):
