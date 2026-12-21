@@ -1,0 +1,5 @@
+*.pdf binary
+*.pptx binary
+*.html -text
+*.csv -text whitespace=cr-at-eol
+retail_graph_demo.py -text whitespace=cr-at-eol

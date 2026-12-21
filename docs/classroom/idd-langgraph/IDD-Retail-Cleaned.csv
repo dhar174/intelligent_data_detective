@@ -1,0 +1,181 @@
+order_id,order_date,region,channel,customer_segment,product_line,units,unit_price,discount_rate,satisfaction_score,support_tickets,gross_revenue,net_revenue
+ORD-1000,2025-02-02,North,Online,Consumer,Infrastructure,1,100.74,0.146,8.4,1,100.74,88.25
+ORD-1001,2025-10-06,East,Online,Enterprise,Collaboration,1,221.33,0.139,10.0,1,221.33,190.57
+ORD-1002,2025-08-23,South,Online,Small Business,Analytics,6,108.54,0.027,6.9,1,651.24,633.66
+ORD-1003,2025-06-06,South,Retail,Consumer,Security,3,173.47,0.168,6.8,1,520.41,432.98
+ORD-1004,2025-06-04,South,Retail,Consumer,Analytics,5,80.88,0.142,8.4,0,404.4,346.98
+ORD-1005,2025-11-05,East,Online,Consumer,Analytics,4,109.65,0.033,8.4,3,438.6,424.13
+ORD-1006,2025-01-31,South,Online,Enterprise,Collaboration,6,202.62,0.118,6.7,1,1215.72,1072.27
+ORD-1007,2025-09-08,North,Online,Consumer,Collaboration,5,135.09,0.378,6.9,0,675.45,420.13
+ORD-1008,2025-03-14,North,Partner,Small Business,Collaboration,4,176.92,0.072,8.1,2,707.68,656.73
+ORD-1009,2025-02-02,West,Partner,Small Business,Infrastructure,4,154.0,0.258,6.4,0,616.0,457.07
+ORD-1010,2025-07-08,West,Online,Consumer,Collaboration,3,141.01,0.079,7.7,2,423.03,389.61
+ORD-1011,2025-12-17,East,Online,Consumer,Collaboration,7,196.83,0.37,7.5,1,1377.81,868.02
+ORD-1012,2025-09-22,North,Online,Enterprise,Analytics,6,136.01,0.106,8.6,0,816.06,729.56
+ORD-1013,2025-10-02,West,Online,Consumer,Analytics,5,77.33,0.102,6.6,2,386.65,347.21
+ORD-1014,2025-09-16,East,Retail,Consumer,Collaboration,2,114.48,0.457,5.1,0,228.96,124.33
+ORD-1015,2025-10-10,East,Online,Small Business,Infrastructure,6,165.95,0.096,5.0,0,995.7,900.11
+ORD-1016,2025-07-04,South,Online,Small Business,Analytics,6,160.03,0.146,5.8,1,960.18,809.43
+ORD-1017,2025-02-16,North,Online,Enterprise,Security,3,85.45,0.28,5.8,2,256.35,184.57
+ORD-1018,2025-10-30,North,Online,Consumer,Collaboration,2,117.47,0.048,7.2,1,234.94,223.66
+ORD-1019,2025-06-12,West,Online,Consumer,Analytics,5,122.89,0.027,5.9,1,614.45,597.86
+ORD-1020,2025-06-30,South,Retail,Consumer,Security,4,131.11,0.148,6.5,0,524.44,446.82
+ORD-1021,2025-05-13,North,Online,Consumer,Infrastructure,4,92.72,0.115,6.4,0,370.88,328.23
+ORD-1022,2025-03-06,South,Partner,Consumer,Collaboration,2,121.12,0.091,6.8,2,242.24,220.2
+ORD-1023,2025-11-29,East,Online,Consumer,Analytics,4,117.31,0.179,9.1,0,469.24,385.25
+ORD-1024,2025-10-08,North,Retail,Consumer,Infrastructure,9,174.32,0.109,8.2,1,1568.88,1397.87
+ORD-1025,2025-08-19,West,Partner,Consumer,Security,3,175.75,0.022,7.4,0,527.25,515.65
+ORD-1026,2025-05-25,East,Partner,Consumer,Infrastructure,4,139.46,0.079,6.8,1,557.84,513.77
+ORD-1027,2025-10-24,East,Retail,Small Business,Analytics,3,130.1,0.096,6.9,0,390.3,352.83
+ORD-1028,2025-07-16,South,Retail,Small Business,Collaboration,5,150.32,0.17,7.8,0,751.6,623.83
+ORD-1029,2025-06-08,East,Retail,Consumer,Security,6,113.97,0.117,8.1,0,683.82,603.81
+ORD-1030,2025-06-12,East,Retail,Consumer,Analytics,3,101.42,0.172,6.3,1,304.26,251.93
+ORD-1031,2025-03-22,East,Online,Consumer,Infrastructure,4,109.27,0.148,7.4,1,437.08,372.39
+ORD-1032,2025-02-02,North,Online,Small Business,Analytics,6,120.88,0.206,4.9,1,725.28,575.87
+ORD-1033,2025-07-18,South,Online,Consumer,Analytics,3,100.79,0.028,7.7,1,302.37,293.9
+ORD-1034,2025-11-15,North,Partner,Consumer,Security,8,151.16,0.19,8.4,1,1209.28,979.52
+ORD-1035,2025-01-23,South,Online,Consumer,Collaboration,2,172.73,0.237,7.0,0,345.46,263.59
+ORD-1036,2025-11-05,South,Online,Consumer,Collaboration,5,84.69,0.146,9.7,1,423.45,284.13
+ORD-1037,2025-10-24,North,Retail,Consumer,Infrastructure,3,145.95,0.046,6.3,0,437.85,417.71
+ORD-1038,2025-04-09,North,Online,Consumer,Analytics,3,136.64,0.129,7.7,2,409.92,357.04
+ORD-1039,2025-08-15,East,Online,Consumer,Security,5,157.98,0.183,7.4,3,789.9,645.35
+ORD-1040,2025-02-28,North,Online,Small Business,Analytics,6,144.51,0.093,7.3,1,867.06,786.42
+ORD-1041,2025-09-30,West,Online,Small Business,Security,2,89.76,0.446,7.3,2,179.52,99.45
+ORD-1042,2025-09-10,East,Online,Small Business,Infrastructure,6,97.03,0.146,7.5,0,582.18,422.08
+ORD-1043,2025-05-07,South,Online,Consumer,Collaboration,4,146.12,0.154,8.5,0,584.48,494.47
+ORD-1044,2025-01-25,East,Online,Small Business,Collaboration,3,184.09,0.228,9.1,1,552.27,426.35
+ORD-1045,2025-12-15,North,Online,Consumer,Security,3,60.86,0.02,7.4,3,182.58,178.93
+ORD-1046,2025-06-10,West,Online,Consumer,Infrastructure,6,158.14,0.234,8.4,2,948.84,726.81
+ORD-1047,2025-11-17,South,Retail,Small Business,Security,6,190.21,0.25,6.5,1,1141.26,855.94
+ORD-1048,2025-09-02,West,Online,Consumer,Analytics,3,139.19,0.053,8.4,1,417.57,395.44
+ORD-1049,2025-10-08,North,Partner,Consumer,Security,7,165.91,0.158,7.7,0,1161.37,977.87
+ORD-1050,2025-09-30,South,Partner,Small Business,Analytics,7,118.28,0.332,8.8,0,827.96,553.08
+ORD-1051,2025-03-12,South,Online,Enterprise,Analytics,5,140.46,0.186,10.0,0,702.3,571.67
+ORD-1052,2025-05-11,West,Online,Enterprise,Analytics,3,83.41,0.072,7.2,0,250.23,232.21
+ORD-1053,2025-06-18,East,Online,Consumer,Security,4,55.91,0.228,4.7,1,223.64,172.65
+ORD-1054,2025-06-28,South,Retail,Consumer,Collaboration,5,180.83,0.191,6.7,0,904.15,731.46
+ORD-1055,2025-01-15,North,Retail,Small Business,Security,3,107.57,0.07,8.9,1,322.71,300.12
+ORD-1056,2025-07-16,South,Retail,Consumer,Security,2,127.69,0.26,8.1,2,255.38,188.98
+ORD-1057,2025-02-24,East,Online,Small Business,Infrastructure,7,92.32,0.036,7.7,1,646.24,622.98
+ORD-1058,2025-09-24,South,Retail,Consumer,Collaboration,5,91.42,0.329,8.7,3,457.1,306.71
+ORD-1059,2025-09-02,North,Online,Consumer,Security,2,138.39,0.115,8.0,1,276.78,244.95
+ORD-1060,2025-11-29,West,Retail,Consumer,Analytics,7,117.28,0.063,7.7,3,820.96,769.24
+ORD-1061,2025-09-26,West,Online,Small Business,Infrastructure,5,159.36,0.093,8.5,0,796.8,722.7
+ORD-1062,2025-05-11,North,Retail,Consumer,Analytics,10,162.2,0.187,9.3,1,1622.0,1318.69
+ORD-1063,2025-12-15,East,Partner,Consumer,Security,4,157.19,0.23,7.8,0,628.76,484.15
+ORD-1064,2025-05-27,North,Online,Consumer,Infrastructure,5,154.07,0.267,8.5,0,770.35,564.67
+ORD-1065,2025-04-27,East,Retail,Consumer,Security,1,204.96,0.14,7.0,1,204.96,176.27
+ORD-1066,2025-11-21,South,Online,Consumer,Collaboration,4,104.43,0.1,6.6,0,417.72,375.95
+ORD-1067,2025-05-13,East,Retail,Small Business,Collaboration,3,142.91,0.14,9.5,0,428.73,368.71
+ORD-1068,2025-01-27,East,Online,Consumer,Collaboration,3,188.04,0.039,7.7,2,564.12,542.12
+ORD-1069,2025-06-18,East,Partner,Small Business,Analytics,5,193.05,0.212,8.4,0,965.25,760.62
+ORD-1070,2025-10-14,North,Online,Small Business,Analytics,3,90.97,0.077,7.6,1,272.91,251.9
+ORD-1071,2025-03-10,West,Partner,Consumer,Security,5,133.13,0.08,6.7,1,665.65,612.4
+ORD-1072,2025-06-16,North,Retail,Consumer,Analytics,8,196.61,0.318,7.7,1,1572.88,1072.7
+ORD-1073,2025-02-16,North,Retail,Small Business,Infrastructure,4,164.31,0.146,9.2,1,657.24,570.48
+ORD-1074,2025-09-04,East,Retail,Consumer,Analytics,3,152.42,0.132,8.1,3,457.26,396.9
+ORD-1075,2025-06-20,South,Retail,Consumer,Security,7,136.73,0.076,5.3,0,957.11,884.37
+ORD-1076,2025-04-29,West,Partner,Enterprise,Collaboration,5,130.42,0.079,7.1,2,652.1,600.58
+ORD-1077,2025-03-22,West,Online,Enterprise,Collaboration,3,155.95,0.092,9.6,0,467.85,424.81
+ORD-1078,2025-07-22,South,Retail,Small Business,Security,2,135.41,0.113,7.1,0,270.82,240.22
+ORD-1079,2025-08-29,West,Online,Consumer,Security,2,143.38,0.087,5.1,2,286.76,261.81
+ORD-1080,2025-12-05,South,Retail,Small Business,Infrastructure,3,147.99,0.22,9.8,1,443.97,346.3
+ORD-1081,2025-06-06,South,Online,Small Business,Collaboration,4,119.23,0.24,8.3,0,476.92,362.46
+ORD-1082,2025-02-26,North,Retail,Consumer,Collaboration,5,165.22,0.057,7.3,0,826.1,779.01
+ORD-1083,2025-10-26,West,Retail,Small Business,Infrastructure,5,255.74,0.082,6.9,1,1278.7,1173.85
+ORD-1084,2025-08-15,North,Online,Consumer,Collaboration,4,77.47,0.435,8.8,0,309.88,175.08
+ORD-1085,2025-09-10,North,Online,Consumer,Analytics,3,157.31,0.116,6.7,0,471.93,417.19
+ORD-1086,2025-02-04,South,Retail,Consumer,Security,2,116.11,0.039,8.8,0,232.22,223.16
+ORD-1087,2025-04-23,West,Retail,Consumer,Analytics,5,166.94,0.088,7.7,1,834.7,761.25
+ORD-1088,2025-10-04,West,Online,Consumer,Collaboration,7,146.77,0.203,7.7,0,1027.39,818.83
+ORD-1089,2025-10-26,East,Retail,Small Business,Infrastructure,4,173.95,0.021,7.6,1,695.8,681.19
+ORD-1090,2025-06-06,West,Partner,Enterprise,Security,5,189.67,0.241,7.2,0,948.35,719.8
+ORD-1091,2025-10-16,West,Online,Consumer,Security,2,152.31,0.233,8.7,0,304.62,233.64
+ORD-1092,2025-10-30,South,Online,Small Business,Analytics,4,188.02,0.243,6.3,1,752.08,569.32
+ORD-1093,2025-05-19,South,Online,Enterprise,Infrastructure,5,55.92,0.084,5.4,2,279.6,256.11
+ORD-1094,2025-11-19,East,Retail,Consumer,Analytics,4,205.44,0.146,8.2,0,821.76,701.78
+ORD-1095,2025-04-13,East,Online,Consumer,Analytics,1,159.25,0.209,8.2,1,159.25,125.97
+ORD-1096,2025-03-28,South,Retail,Consumer,Analytics,4,185.96,0.089,8.0,0,743.84,677.64
+ORD-1097,2025-09-02,North,Retail,Consumer,Analytics,5,98.64,0.33,7.9,1,493.2,330.44
+ORD-1098,2025-08-17,East,Online,Small Business,Security,3,113.43,0.14,7.0,0,340.29,292.65
+ORD-1099,2025-02-20,North,Partner,Consumer,Security,3,150.55,0.181,8.4,0,451.65,369.9
+ORD-1100,2025-10-26,West,Retail,Consumer,Analytics,3,144.35,0.137,7.3,0,433.05,373.72
+ORD-1101,2025-03-12,North,Online,Consumer,Analytics,3,155.76,0.077,6.8,0,467.28,431.3
+ORD-1102,2025-10-16,North,Online,Consumer,Analytics,2,186.21,0.34,7.0,2,372.42,245.8
+ORD-1103,2025-01-03,West,Online,Enterprise,Security,4,77.92,0.161,9.9,1,311.68,261.5
+ORD-1104,2025-10-14,North,Online,Consumer,Analytics,4,182.01,0.072,5.2,0,728.04,675.62
+ORD-1105,2025-10-10,North,Online,Consumer,Collaboration,3,145.31,0.171,8.0,0,435.93,361.39
+ORD-1106,2025-10-08,East,Partner,Consumer,Analytics,6,137.26,0.476,5.3,0,823.56,431.55
+ORD-1107,2025-08-27,West,Online,Consumer,Analytics,6,89.1,0.075,7.3,0,534.6,494.51
+ORD-1108,2025-06-18,North,Online,Small Business,Security,6,164.12,0.165,6.9,0,984.72,822.24
+ORD-1109,2025-09-10,South,Retail,Consumer,Security,3,53.26,0.146,7.7,0,159.78,136.45
+ORD-1110,2025-04-09,East,Retail,Consumer,Analytics,2,169.64,0.228,7.9,1,339.28,261.92
+ORD-1111,2025-10-08,West,Partner,Consumer,Analytics,5,88.3,0.235,6.9,0,441.5,337.75
+ORD-1112,2025-07-20,South,Retail,Small Business,Infrastructure,6,147.03,0.103,4.8,0,882.18,791.32
+ORD-1113,2025-06-14,North,Online,Small Business,Analytics,5,140.47,0.104,8.4,1,702.35,629.31
+ORD-1114,2025-07-02,North,Online,Small Business,Security,3,189.44,0.158,9.2,1,568.32,478.53
+ORD-1115,2025-07-24,North,Partner,Small Business,Security,4,138.21,0.505,9.3,0,552.84,273.66
+ORD-1116,2025-01-13,North,Retail,Small Business,Security,7,118.62,0.146,7.8,1,830.34,804.6
+ORD-1117,2025-02-20,East,Partner,Consumer,Security,3,125.75,0.301,7.5,0,377.25,263.7
+ORD-1118,2025-03-30,North,Online,Consumer,Collaboration,3,193.37,0.062,9.1,0,580.11,544.14
+ORD-1119,2025-02-10,South,Partner,Consumer,Infrastructure,1,165.38,0.146,9.5,2,165.38,143.88
+ORD-1120,2025-06-08,East,Retail,Consumer,Analytics,3,130.35,0.093,7.7,1,391.05,354.68
+ORD-1121,2025-08-29,East,Online,Small Business,Security,5,136.02,0.27,6.2,1,680.1,496.47
+ORD-1122,2025-08-23,North,Retail,Consumer,Analytics,6,85.45,0.163,7.7,1,512.7,429.13
+ORD-1123,2025-06-18,West,Retail,Small Business,Security,4,159.76,0.322,7.9,0,639.04,433.27
+ORD-1124,2025-11-03,East,Online,Small Business,Collaboration,7,78.13,0.164,5.1,1,546.91,457.22
+ORD-1125,2025-07-22,East,Online,Consumer,Analytics,3,173.57,0.143,8.0,1,520.71,446.25
+ORD-1126,2025-01-29,North,Retail,Enterprise,Security,6,149.89,0.057,10.0,2,899.34,848.08
+ORD-1127,2025-10-02,North,Online,Small Business,Infrastructure,4,235.7,0.334,8.2,2,942.8,627.9
+ORD-1128,2025-07-26,West,Online,Small Business,Analytics,3,103.19,0.064,9.2,0,309.57,289.76
+ORD-1129,2025-08-17,South,Online,Consumer,Security,4,141.1,0.17,7.6,1,564.4,468.45
+ORD-1130,2025-07-22,South,Online,Consumer,Collaboration,4,213.33,0.353,7.3,0,853.32,552.1
+ORD-1131,2025-07-18,South,Partner,Consumer,Analytics,4,190.27,0.271,7.9,0,761.08,554.83
+ORD-1132,2025-02-02,East,Retail,Consumer,Analytics,3,118.54,0.175,6.4,0,355.62,293.39
+ORD-1133,2025-07-20,West,Online,Consumer,Analytics,5,153.51,0.159,6.2,1,767.55,645.51
+ORD-1134,2025-10-14,South,Partner,Enterprise,Infrastructure,6,145.08,0.13,9.0,2,870.48,757.32
+ORD-1135,2025-04-19,West,Partner,Small Business,Analytics,4,155.71,0.011,9.1,0,622.84,615.99
+ORD-1136,2025-08-05,North,Online,Consumer,Analytics,4,118.45,0.158,6.2,1,473.8,398.94
+ORD-1137,2025-01-11,East,Retail,Consumer,Analytics,4,141.61,0.152,8.6,1,566.44,480.34
+ORD-1138,2025-05-05,East,Online,Consumer,Analytics,5,84.27,0.207,7.7,1,421.35,334.13
+ORD-1139,2025-06-06,North,Partner,Consumer,Collaboration,3,150.13,0.069,7.8,1,450.39,419.31
+ORD-1140,2025-12-19,North,Retail,Enterprise,Analytics,4,162.1,0.223,8.0,0,648.4,503.81
+ORD-1141,2025-03-18,South,Retail,Consumer,Security,7,136.36,0.163,8.6,2,954.52,798.93
+ORD-1142,2025-04-09,West,Online,Consumer,Collaboration,5,83.63,0.135,7.5,0,418.15,361.7
+ORD-1143,2025-05-27,East,Partner,Small Business,Infrastructure,7,182.56,0.148,9.2,0,1277.92,1088.79
+ORD-1144,2025-12-23,West,Online,Consumer,Analytics,2,158.85,0.111,7.8,0,317.7,282.44
+ORD-1145,2025-11-03,West,Online,Consumer,Infrastructure,3,117.41,0.11,8.2,0,352.23,313.48
+ORD-1146,2025-01-13,South,Online,Small Business,Collaboration,3,134.34,0.224,6.4,0,403.02,312.74
+ORD-1147,2025-03-26,West,Retail,Small Business,Analytics,2,87.97,0.248,10.0,1,175.94,132.31
+ORD-1148,2025-10-22,North,Online,Enterprise,Collaboration,6,106.03,0.066,8.0,1,636.18,594.19
+ORD-1149,2025-01-21,North,Partner,Small Business,Infrastructure,2,124.56,0.135,8.3,0,249.12,215.49
+ORD-1150,2025-11-05,West,Retail,Consumer,Analytics,2,191.68,0.024,7.7,0,383.36,374.16
+ORD-1151,2025-04-11,West,Online,Small Business,Infrastructure,5,120.7,0.192,7.7,0,603.5,487.63
+ORD-1152,2025-11-27,North,Online,Enterprise,Security,6,169.33,0.182,8.9,3,1015.98,831.07
+ORD-1153,2025-04-15,East,Online,Small Business,Collaboration,4,124.54,0.36,7.8,1,498.16,318.82
+ORD-1154,2025-06-06,East,Retail,Enterprise,Infrastructure,4,154.42,0.441,5.0,1,617.68,345.28
+ORD-1155,2025-08-27,West,Retail,Small Business,Security,5,139.63,0.225,8.7,0,698.15,541.07
+ORD-1156,2025-02-14,East,Online,Small Business,Collaboration,3,178.18,0.253,6.7,0,534.54,399.3
+ORD-1157,2025-07-20,South,Retail,Consumer,Analytics,3,124.68,0.184,9.2,0,374.04,305.22
+ORD-1158,2025-06-30,South,Online,Small Business,Collaboration,6,85.24,0.113,7.3,0,511.44,453.65
+ORD-1159,2025-10-10,South,Retail,Consumer,Collaboration,2,92.49,0.32,7.7,3,184.98,125.79
+ORD-1160,2025-12-25,East,Partner,Consumer,Analytics,3,124.79,0.332,8.9,1,374.37,250.08
+ORD-1161,2025-08-27,West,Retail,Small Business,Security,5,97.54,0.098,6.3,1,487.7,439.91
+ORD-1162,2025-05-27,South,Retail,Enterprise,Analytics,8,160.59,0.14,6.2,0,1284.72,1104.86
+ORD-1163,2025-05-27,North,Retail,Enterprise,Analytics,7,127.3,0.183,7.2,1,891.1,728.03
+ORD-1164,2025-05-31,North,Online,Consumer,Analytics,5,235.24,0.175,8.4,0,1176.2,970.36
+ORD-1165,2025-10-20,East,Online,Small Business,Security,5,78.97,0.298,5.7,1,394.85,277.18
+ORD-1166,2025-04-25,West,Online,Small Business,Analytics,3,152.74,0.385,5.3,1,458.22,281.81
+ORD-1167,2025-03-02,North,Online,Consumer,Analytics,3,102.14,0.042,8.4,2,306.42,293.55
+ORD-1168,2025-05-01,North,Retail,Consumer,Collaboration,5,126.25,0.121,6.6,2,631.25,554.87
+ORD-1169,2025-01-09,East,Retail,Consumer,Collaboration,3,150.37,0.095,6.9,0,451.11,408.25
+ORD-1170,2025-02-08,North,Partner,Small Business,Collaboration,2,56.64,0.067,5.1,0,113.28,105.69
+ORD-1171,2025-02-02,West,Online,Consumer,Analytics,3,154.0,0.016,6.6,1,462.0,454.61
+ORD-1172,2025-10-04,South,Retail,Enterprise,Infrastructure,7,217.31,0.023,7.4,0,1521.17,1486.18
+ORD-1173,2025-09-18,North,Online,Consumer,Collaboration,3,127.77,0.069,8.6,0,383.31,356.86
+ORD-1174,2025-09-08,West,Online,Enterprise,Analytics,4,154.87,0.017,6.4,1,619.48,608.95
+ORD-1175,2025-06-16,North,Retail,Consumer,Analytics,2,183.95,0.089,9.5,1,367.9,335.16
+ORD-1176,2025-09-16,South,Partner,Small Business,Collaboration,4,138.77,0.204,6.5,1,555.08,441.84
+ORD-1177,2025-02-28,North,Retail,Consumer,Analytics,11,122.92,0.068,6.5,1,1352.12,1260.18
+ORD-1178,2025-11-21,North,Online,Consumer,Security,2,58.52,0.051,9.3,0,117.04,111.07
+ORD-1179,2025-06-30,North,Retail,Small Business,Infrastructure,5,169.36,0.185,7.7,1,846.8,690.14
