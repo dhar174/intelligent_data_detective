@@ -15,8 +15,8 @@ import httpx
 from idd_proof import ProofError, atomic_json, hashes
 
 
-ATTEMPT_NANOUSD = 2_500_000_000
-CAMPAIGN_NANOUSD = 5_000_000_000
+ATTEMPT_NANOUSD = 5_000_000_000
+CAMPAIGN_NANOUSD = 10_000_000_000
 MAX_ATTEMPTS = CAMPAIGN_NANOUSD // ATTEMPT_NANOUSD
 POLICY = "openai-standard-2026-12-21"
 CONTEXT_TOKENS = 1_050_000
@@ -219,31 +219,41 @@ def check_response_input(value):
         raise BudgetError("BUDGET_RESPONSE_INPUT")
     for item in value:
         kind = item.get("type", "message" if "role" in item else None)
-        if kind in {"function_call", "function_call_output", "reasoning"}:
-            if kind == "function_call_output" and not isinstance(item.get("output"), str):
-                raise BudgetError("BUDGET_RESPONSE_INPUT")
+        if kind == "function_call_output":
+            check_content(item["output"], tool_output=True)
+            continue
+        if kind in {"function_call", "reasoning"}:
             continue
         if kind != "message" or item.get("role") not in (
             "user", "assistant", "system", "developer"
         ):
             raise BudgetError("BUDGET_RESPONSE_INPUT")
-        content = item["content"]
-        if isinstance(content, str):
+        check_content(item["content"])
+
+
+def check_content(content, *, tool_output=False):
+    if isinstance(content, str):
+        return
+    if not isinstance(content, list):
+        raise BudgetError("BUDGET_RESPONSE_INPUT")
+    for part in content:
+        if (
+            part["type"] == "input_text"
+            and not set(part) - {"type", "text"}
+            and isinstance(part.get("text"), str)
+        ):
             continue
-        for part in content:
-            if part["type"] in ("input_text", "output_text", "refusal"):
-                if "prompt_cache_breakpoint" not in part:
-                    continue
-            if part["type"] == "input_image" and (
-                not set(part) - {"type", "detail", "image_url"}
-                and re.match(
-                    r"^data:image/(?:png|jpeg|webp|gif);base64,", part.get("image_url", "")
-                )
-            ):
-                continue
-            raise BudgetError("BUDGET_RESPONSE_INPUT")
-        if "prompt_cache_breakpoint" in item:
-            raise BudgetError("BUDGET_CACHE_BREAKPOINT")
+        if not tool_output and part["type"] in ("output_text", "refusal"):
+            continue
+        if part["type"] == "input_image" and (
+            not set(part) - {"type", "detail", "image_url"}
+            and re.fullmatch(
+                r"data:image/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}",
+                part.get("image_url", ""),
+            )
+        ):
+            continue
+        raise BudgetError("BUDGET_RESPONSE_INPUT")
 
 
 def response_quote(body):

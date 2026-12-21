@@ -5,7 +5,7 @@ import ast
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
-from threading import Event
+from threading import Barrier, Event
 
 import httpx
 import pytest
@@ -78,31 +78,35 @@ def test_request_reserved_before_send_and_settled_from_provider_usage(tmp_path):
 
 def test_concurrent_requests_share_one_atomic_budget_and_refusal_latches(tmp_path):
     ledger = budget.Ledger(tmp_path / "budget.json")
-    admitted = Event()
+    admitted = Barrier(3)
     release = Event()
     requests = []
 
     def receiver(request):
         requests.append(request)
-        admitted.set()
-        assert release.wait(5)
-        return httpx.Response(200, json=provider_response())
+        admitted.wait(timeout=10)
+        assert release.wait(10)
+        name = json.loads(request.content)["input"]
+        return httpx.Response(200, json=provider_response(f"resp_{name}"))
 
-    with make_client(ledger, receiver) as client, ThreadPoolExecutor() as executor:
+    with make_client(ledger, receiver) as client, ThreadPoolExecutor(max_workers=2) as executor:
         url = BASE + "/responses"
-        data = {"model": TERRA, "input": "Synthetic"}
-        first = executor.submit(client.post, url, json=data)
+        first = executor.submit(client.post, url, json={"model": TERRA, "input": "first"})
+        second = executor.submit(client.post, url, json={"model": TERRA, "input": "second"})
         try:
-            assert admitted.wait(5)
+            admitted.wait(timeout=10)
+            assert receipt(ledger)["pending_requests"] == 2
+            assert receipt(ledger)["reserved_nanousd"] == 4_890_336_000
             with pytest.raises(budget.BudgetError, match="BUDGET_LIMIT_REACHED"):
-                client.post(url, json=data)
+                client.post(url, json={"model": "gpt-6-luna", "input": "third"})
         finally:
             release.set()
         assert first.result(timeout=5).status_code == 200
+        assert second.result(timeout=5).status_code == 200
         with pytest.raises(budget.BudgetError, match="BUDGET_LIMIT_REACHED"):
             client.post(url, json={"model": "gpt-6-luna", "input": "Synthetic"})
 
-    assert len(requests) == 1
+    assert len(requests) == 2
     assert receipt(ledger)["failure"] == "BUDGET_LIMIT_REACHED"
     assert receipt(ledger)["reserved_nanousd"] == 0
 
@@ -118,6 +122,12 @@ def test_concurrent_requests_share_one_atomic_budget_and_refusal_latches(tmp_pat
         (BASE + "/responses", {"prompt_cache_options": {"ttl": "12h"}}, {}),
         (BASE + "/responses", {"previous_response_id": "resp_other"}, {}),
         (BASE + "/responses", {"input": [{"type": "file_search_call"}]}, {}),
+        (BASE + "/responses", {"input": [{"type": "function_call_output", "output": [
+            {"type": "input_image", "image_url": "https://example.invalid/plot.png"}
+        ]}]}, {}),
+        (BASE + "/responses", {"input": [{"type": "function_call_output", "output": [
+            {"type": "input_image", "image_url": "data:image/png;base64,AA==", "file_id": "file_other"}
+        ]}]}, {}),
         (BASE + "/responses", {}, {"x-stainless-retry-count": "1"}),
     ],
 )
@@ -228,6 +238,7 @@ def test_stream_aborted_before_usage_retains_worst_case(tmp_path):
 
 def test_sdk_and_langchain_clients_use_guard_and_cannot_retry(tmp_path, monkeypatch):
     from langchain.embeddings import init_embeddings
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
     from langchain_openai import ChatOpenAI, OpenAIEmbeddings
     from openai import OpenAI
     from openai._base_client import AsyncAPIClient, SyncAPIClient
@@ -251,6 +262,12 @@ def test_sdk_and_langchain_clients_use_guard_and_cannot_retry(tmp_path, monkeypa
                     "usage": {"prompt_tokens": 1, "total_tokens": 1},
                 },
             )
+        if requests[-1][1].get("stream"):
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                stream=Chunks([sse_complete()]),
+            )
         return httpx.Response(503, json={"error": "Synthetic"})
 
     mock = httpx.MockTransport(receiver)
@@ -262,11 +279,33 @@ def test_sdk_and_langchain_clients_use_guard_and_cannot_retry(tmp_path, monkeypa
         model=TERRA, use_responses_api=True, api_key="synthetic-canary", max_retries=5
     )
     assert chat.root_client.max_retries == chat.root_async_client.max_retries == 0
+    payload = chat._get_request_payload(
+        [
+            HumanMessage(content="Inspect the local plot"),
+            AIMessage(content="", tool_calls=[{
+                "id": "call_preview", "name": "get_visualization", "args": {},
+            }]),
+            ToolMessage(
+                content=[
+                    {"type": "text", "text": "Local preview"},
+                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}},
+                ],
+                tool_call_id="call_preview",
+            ),
+        ],
+        stream=True,
+    )
+    with chat.root_client.responses.create(**payload) as stream:
+        assert [event.type for event in stream] == ["response.completed"]
+    output = requests[-1][1]["input"][-1]
+    assert output["type"] == "function_call_output"
+    assert [block["type"] for block in output["output"]] == ["input_text", "input_image"]
+    assert budget.read_receipt(ledger.receipt, require_idle=True)["admitted_requests"] == 3
     client = OpenAI(api_key="synthetic-canary", max_retries=5)
     with pytest.raises(budget.BudgetError, match="BUDGET_PROVIDER_HTTP_FAILURE"):
         client.responses.create(model=TERRA, input="Synthetic")
     assert [path for path, _ in requests] == [
-        budget.EMBEDDINGS, budget.EMBEDDINGS, budget.RESPONSES
+        budget.EMBEDDINGS, budget.EMBEDDINGS, budget.RESPONSES, budget.RESPONSES
     ]
     assert all(body["input"] == ["Synthetic"] for _, body in requests[:2])
     assert receipt(ledger)["failure"] == "BUDGET_PROVIDER_HTTP_FAILURE"
@@ -303,6 +342,8 @@ def test_pinned_cloud_roles_build_allowlisted_responses_payloads():
 
 
 def test_campaign_allows_two_fresh_scenarios_only_after_validation_and_review(tmp_path):
+    assert budget.ATTEMPT_NANOUSD == 5_000_000_000
+    assert budget.CAMPAIGN_NANOUSD == 10_000_000_000
     path = tmp_path / "budget.sqlite"
     budget.claim_attempt(path, "first", "sha", "retail_orders", None)
     with pytest.raises(budget.BudgetError, match="BUDGET_CAMPAIGN_STOPPED"):

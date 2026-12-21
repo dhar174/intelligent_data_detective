@@ -106,14 +106,16 @@ OpenAI SDK clients used by all 25 cloud chat roles in Cell 41 and the
 `init_embeddings("openai:text-embedding-3-small", ...)` path in Cell 37.
 Initial embedding work can run before the Cell 51 observer. The transport
 allows HTTPS POSTs to the default OpenAI Responses and embeddings endpoints
-only. It rejects alternate endpoints, hosted tools, remote image references,
+only. It accepts text and inline images in local visualization tool results.
+It rejects alternate endpoints, hosted tools, remote image references,
 background work, non-Standard tiers, cache breakpoints, and SDK retries.
 Notebook-defined function tools execute locally. The kernel guard also refuses
 Tavily client construction and disables the embedding client's implicit
 tokenizer download. The local-model branch is inactive at the pinned revision.
 The validators run in a separate credential-free process.
 
-The campaign database atomically claims up to two launches at $2.50 each.
+The campaign database atomically claims up to two launches at $5 each,
+with a $10 total ceiling.
 Keep one dedicated campaign directory for a given authorization. A missing
 terminal record or a failed launch blocks the next claim. During a run the
 transport persists each reservation in `evidence/budget.json` before handing
@@ -130,9 +132,11 @@ The calculation uses Standard long-context rates plus 10% and the published
 and rejects explicit cache breakpoints. Embeddings use the documented per-input
 and per-request limits for text and actual lengths for token arrays. A Terra
 request at the full output allowance reserves $2.445168 until the result is
-accounted for. This deliberately permits an early stop when other work is in
-flight or the remaining budget cannot cover the whole reservation. An output
-limit can also lead to an incomplete response and stop the attempt.
+accounted for. Two such Terra requests can be admitted together at the start
+of a $5 attempt. Adding a full Luna reservation concurrently would require
+$5.1348528 and is refused. The guard can stop early whenever the remaining
+budget cannot cover the whole reservation. An output limit can also lead to
+an incomplete response and stop the attempt.
 
 The receipt is a conservative local estimate under the dated pricing and API
 contract. It provides no provider invoice or evidence of live compatibility.
@@ -300,21 +304,12 @@ Do not commit raw credentials, connection files, personal inputs or bulky output
 
 ## Spend-control decision and stop gate
 
-The proposed **$5 campaign / $2.50 per attempt is not approved**. Two attempts is
-a campaign policy, not a monetary guarantee. Account for all retries, embeddings,
-reasoning and image-input usage, including failed attempts. Provider alerts only
-notify; they do not enforce limits. Provider-enforced limits can be delayed and
-must not be represented as an exact hard cap without supporting evidence.
-
-Available approaches include operator monitoring with conservative headroom
-(delayed visibility, no exact guarantee), provider project restrictions/limits
-(verify actual enforcement and timing), or a separately reviewed request-level
-reservation mechanism (more engineering and assumptions about in-flight usage).
-This task implements none of them and changes no provider settings. Select and
-approve a policy before live work; do not infer permission from this CLI.
-
-Stop for Antigravity's independent review and Charles's acceptance. Do not merge,
-close roadmap issues, release, or run CP5 under this implementation task.
+The runner accounts for embeddings, reasoning, image inputs, and outstanding
+requests from failed attempts. Provider dashboard alerts can arrive after
+requests have been billed. Review the local budget receipt alongside the
+provider's recorded spend. The local ceiling does not authorize a live run.
+Obtain independent review of the exact candidate and Charles's acceptance
+before any provider execution.
 
 ## Implementation verification and limitations
 
