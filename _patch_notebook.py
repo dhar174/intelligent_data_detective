@@ -3841,6 +3841,39 @@ def apply_cp5_worker_inspection_scope_patch(cells):
     cells[57]["source"] = source
 
 
+def apply_cp5_openai_model_patch(cells):
+    """Migrate the cloud model roles while preserving their reasoning tiers."""
+    planner_source = replace_required(
+        join_source(cells[28]["source"]),
+        "openai:gpt-4.1-mini",
+        "openai:gpt-6-luna",
+        patch_id="CP5 planner model example",
+    )
+    cells[28]["source"] = (
+        planner_source.splitlines(keepends=True)
+        if isinstance(cells[28]["source"], list)
+        else planner_source
+    )
+    source = join_source(cells[41]["source"])
+    replacements = (
+        ('model="gpt-5-mini"', 'model="gpt-6.1-terra"', 11),
+        ('model="gpt-5-nano"', 'model="gpt-6-luna"', 14),
+        ("'effort': 'minimal'", "'effort': 'low'", 5),
+    )
+    for old, new, expected_count in replacements:
+        if source.count(old) != expected_count:
+            raise RequiredPatchError(
+                f"CP5 model migration: expected {expected_count} instances of {old}"
+            )
+        source = source.replace(old, new)
+    ast.parse(source)
+    cells[41]["source"] = (
+        source.splitlines(keepends=True) if isinstance(cells[41]["source"], list) else source
+    )
+    cells[41]["outputs"] = []
+    cells[41]["execution_count"] = None
+
+
 def apply_cp5_scenario_request_patch(cells):
     """Keep the actual scenario/custom request through runtime initialization."""
     source = join_source(cells[51]["source"])
@@ -19088,6 +19121,7 @@ def main():
     apply_cp5_viz_native_correction_patch(cells)
     apply_cp5_worker_png_inspection_patch(cells)
     apply_cp5_worker_inspection_scope_patch(cells)
+    apply_cp5_openai_model_patch(cells)
     apply_cp5_scenario_request_patch(cells)
     apply_cp5_file_writer_content_patch(cells)
     apply_cp5_evaluator_image_context_patch(cells)

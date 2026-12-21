@@ -73,7 +73,11 @@ Repeat with `sample_dirty` and a new directory/kernel for the distinct second
 scenario. Only the notebook's existing two fixture choices are exposed. Proof
 mode fixes the notebook to the committed patched target; `IDD_NOTEBOOK` does not
 select an alternative. The effective Cell 51 request replaces the earlier Cell
-48 template: both are hashed separately. No prompt/model/retry tuning occurs.
+48 template: both are hashed separately. The runner preserves the model
+configuration committed to the pinned notebook. The cloud roles use
+`gpt-6.1-terra` or `gpt-6-luna` through the Responses API, with explicit
+`low`, `medium`, or `high` reasoning effort. The proof observer records these
+settings for every role.
 
 Proof mode rejects `--resume`, legacy preflight and LangSmith checks. It requires
 installation suppression, uses `allow_errors=False`, `force_raise_errors=True`

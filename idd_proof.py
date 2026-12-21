@@ -499,7 +499,7 @@ def observe_namespace(ns, stage):
         for role in MODEL_ROLES:
             model = ns[role]
             model_id = getattr(model, "model_name", None)
-            if model_id not in ("gpt-5-mini", "gpt-5-nano"):
+            if model_id not in ("gpt-6.1-terra", "gpt-6-luna"):
                 raise ProofError("MODEL_CONFIGURATION_UNAVAILABLE")
             reasoning = getattr(model, "reasoning", None) or {}
             text = (getattr(model, "model_kwargs", None) or {}).get("text", {})
@@ -512,6 +512,11 @@ def observe_namespace(ns, stage):
                 "output_version": getattr(model, "output_version", None),
                 "use_responses_api": getattr(model, "use_responses_api", None),
             }
+            if (
+                settings["reasoning_effort"] not in ("low", "medium", "high")
+                or settings["use_responses_api"] is not True
+            ):
+                raise ProofError("MODEL_SETTINGS_UNAVAILABLE")
             if any(
                 v is not None and not isinstance(v, (str, bool, int, float))
                 for v in settings.values()
