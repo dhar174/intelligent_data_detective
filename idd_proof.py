@@ -38,6 +38,7 @@ SOURCE_FILES = (
     "idd_manifest.json",
     "run_notebook_live.py",
     "idd_proof.py",
+    "idd_proof_budget.py",
     "validate_run.py",
     "validate_artifact_quality.py",
     "memory_config.yaml",
@@ -62,6 +63,7 @@ DEPENDENCIES = (
     "scikit-learn",
     "matplotlib",
     "openai",
+    "httpx",
     "xhtml2pdf",
     "pypdf",
     "pymupdf",
@@ -602,6 +604,10 @@ def observe_namespace(ns, stage):
 
 async def observe(client, stage, timeout=30):
     expression = f"__import__('json').dumps(__import__('idd_proof').observe_namespace(globals(), {stage!r}))"
+    return await kernel_value(client, expression, timeout)
+
+
+async def kernel_value(client, expression, timeout=30):
     msg_id = client.kc.execute(
         "",
         silent=True,
@@ -734,6 +740,7 @@ async def execute_strict(
     env,
     timeout=3600,
     observation_cells=None,
+    budget_guard=False,
 ):
     import nbformat
     from nbclient import NotebookClient
@@ -843,6 +850,30 @@ async def execute_strict(
             try:
                 current_stage = "identity"
                 await attest(client, "identity")
+                if budget_guard:
+                    from idd_proof_budget import ATTEMPT_NANOUSD, POLICY, read_receipt
+
+                    current_stage = "budget_guard"
+                    budget_path = evidence.directory / "budget.json"
+                    expression = (
+                        "__import__('json').dumps(__import__('idd_proof_budget')"
+                        f".install_kernel_guard({str(budget_path)!r}))"
+                    )
+                    attestation = await kernel_value(client, expression)
+                    guard_module = (workspace / "idd_proof_budget.py").resolve()
+                    if attestation != {
+                        "policy": POLICY,
+                        "limit_nanousd": ATTEMPT_NANOUSD,
+                        "sdk_max_retries": 0,
+                        "module_path": str(guard_module),
+                        "module_sha256": hashes(guard_module.read_bytes())["raw_sha256"],
+                    }:
+                        raise ProofError("BUDGET_GUARD_UNAVAILABLE")
+                    if read_receipt(budget_path, require_idle=True)["admitted_requests"]:
+                        raise ProofError("BUDGET_GUARD_SENT_STARTUP_REQUEST")
+                    evidence.data["budget_guard"] = attestation
+                    evidence.data["files"]["budget_receipt"] = {"path": str(budget_path)}
+                    evidence.save()
                 for index, cell in enumerate(nb.cells):
                     current_stage = "cell"
                     evidence.data["execution"]["last_cell_index"] = index
@@ -850,12 +881,18 @@ async def execute_strict(
                     await client.async_execute_cell(
                         cell, index, execution_count=client.code_cells_executed + 1
                     )
+                    if budget_guard:
+                        read_receipt(budget_path)
                     if stream_failure:
                         raise ProofError("STREAM_FAILURE")
                     if index in stages:
                         current_stage = stages[index]
                         await attest(client, current_stage)
                     save_partial()
+                if budget_guard:
+                    evidence.data["budget_guard"].update(
+                        read_receipt(budget_path, require_idle=True)
+                    )
                 if source_cells != [(cell.cell_type, cell.source) for cell in nb.cells]:
                     raise ProofError("NOTEBOOK_SOURCE_MUTATED")
                 if any(
@@ -1101,6 +1138,7 @@ def run_validators(workspace, run_dir, evidence, *, expected_python):
 def run_proof(args, source):
     """CLI boundary: explicit provenance, isolated snapshot, no legacy key loaders."""
     evidence = None
+    campaign_path = None
     try:
         if sys.platform == "win32":
             asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
@@ -1128,6 +1166,20 @@ def run_proof(args, source):
             raise ProofError("PROOF_EXECUTION_REQUIRES_EXPLICIT_PROCESS_CREDENTIAL")
         if args.prepare_only and args.credential_source != "none":
             raise ProofError("PREPARATION_MUST_BE_NO_KEY")
+        campaign_dir = getattr(args, "budget_campaign_dir", None)
+        approved_first = getattr(args, "budget_approved_first", None)
+        if args.prepare_only and (campaign_dir is not None or approved_first is not None):
+            raise ProofError("PREPARATION_MUST_BE_OUTSIDE_CAMPAIGN")
+        if not args.prepare_only:
+            if campaign_dir is None:
+                raise ProofError("BUDGET_CAMPAIGN_REQUIRED")
+            campaign_dir = Path(campaign_dir).absolute()
+            if (
+                not campaign_dir.is_dir()
+                or any(p.is_symlink() for p in (campaign_dir, *campaign_dir.parents))
+                or campaign_dir.resolve().is_relative_to(source.resolve())
+            ):
+                raise ProofError("BUDGET_CAMPAIGN_DIRECTORY_INVALID")
         if Path(args.attempt_dir).resolve().is_relative_to(source.resolve()):
             raise ProofError("ATTEMPT_MUST_BE_OUTSIDE_SOURCE")
         workspace, directory = create_attempt(Path(args.attempt_dir))
@@ -1153,6 +1205,16 @@ def run_proof(args, source):
         evidence.data["kernelspec"] = verify_kernel(
             args.kernel_name, Path(args.expected_python)
         )
+        if not args.prepare_only:
+            from idd_proof_budget import claim_attempt
+
+            path = campaign_dir / "cp5-budget.sqlite"
+            if path.is_symlink():
+                raise ProofError("BUDGET_CAMPAIGN_DIRECTORY_INVALID")
+            claim_attempt(
+                path, evidence.data["attempt_id"], args.source_sha, args.scenario, approved_first
+            )
+            campaign_path = path
         evidence.save()
         env = child_environment(
             workspace, args.scenario, args.credential_source, os.environ
@@ -1160,7 +1222,7 @@ def run_proof(args, source):
         import nbformat
 
         if args.prepare_only:
-            # Zero production cells, including no imports of model/embedding code.
+            # Verify transport construction with a synthetic value and no calls.
             notebook = nbformat.v4.new_notebook()
             asyncio.run(
                 execute_strict(
@@ -1172,6 +1234,7 @@ def run_proof(args, source):
                     expected_version=args.expected_python_version,
                     env=env,
                     observation_cells={},
+                    budget_guard=True,
                 )
             )
             evidence.data["execution"]["status"] = "NOT_EXECUTED_PREPARATION_ONLY"
@@ -1191,6 +1254,7 @@ def run_proof(args, source):
                 expected_python=Path(args.expected_python),
                 expected_version=args.expected_python_version,
                 env=env,
+                budget_guard=True,
             )
         )
         run_dir = associate_outputs(
@@ -1221,9 +1285,21 @@ def run_proof(args, source):
             evidence.save()
         else:
             evidence.fail(ProofError("AUTOMATIC_VALIDATION_FAILED"), "validators")
+        from idd_proof_budget import finish_attempt
+
+        finish_attempt(campaign_path, evidence.data["attempt_id"], passed)
+        campaign_path = None
         return 0 if passed else 1  # never a CP5 PASS; human inspection remains pending
     except Exception as exc:
         if evidence is not None:
+            if campaign_path is not None:
+                try:
+                    from idd_proof_budget import finish_attempt
+
+                    finish_attempt(campaign_path, evidence.data["attempt_id"], False)
+                except Exception:
+                    # A remaining RUNNING claim also prevents another attempt.
+                    pass
             try:
                 evidence.fail(exc, "runner")
             except Exception:

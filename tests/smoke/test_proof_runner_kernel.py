@@ -54,6 +54,7 @@ def execute(
     expected_python=None,
     observation_cells=None,
     setup=None,
+    budget_guard=False,
 ):
     proof = proof_module()
     workspace, evidence_dir = proof.create_attempt(tmp_path / "attempt")
@@ -61,6 +62,8 @@ def execute(
     import shutil
 
     shutil.copy2(Path(proof.__file__), workspace / "idd_proof.py")
+    if budget_guard:
+        shutil.copy2(Path(proof.__file__).with_name("idd_proof_budget.py"), workspace)
     nb = nbformat.v4.new_notebook(
         cells=[
             nbformat.v4.new_code_cell(s, metadata={"tags": ["raises-exception"]})
@@ -89,6 +92,7 @@ def execute(
                     env=env,
                     timeout=timeout,
                     observation_cells=observation_cells or {},
+                    budget_guard=budget_guard,
                 )
             )
         except Exception as exc:
@@ -146,6 +150,29 @@ def test_synthetic_success_is_never_cp5_pass(tmp_path):
     assert record["observations"]["identity"]["sys_executable"] == str(
         Path(sys.executable).absolute()
     )
+
+
+def test_budget_refusal_stops_even_if_notebook_catches_it(tmp_path):
+    error, result, workspace, evidence = execute(
+        tmp_path,
+        [
+            "from openai import OpenAI\n"
+            "client = OpenAI(api_key='synthetic-canary')\n"
+            "try:\n"
+            "    client.chat.completions.create(model='gpt-6.1-terra', messages=[])\n"
+            "except Exception:\n"
+            "    pass\n",
+            "from pathlib import Path\nPath('NEXT_CELL').write_text('unexpected')",
+        ],
+        budget_guard=True,
+    )
+    assert str(error) == "BUDGET_GUARD_STOPPED"
+    assert result["first_failure"]["cell_index"] == 0
+    assert result["kernel_cleanup"] == "CONTEXT_CLOSED"
+    assert not (workspace / "NEXT_CELL").exists()
+    receipt = json.loads((evidence / "budget.json").read_bytes())
+    assert receipt["admitted_requests"] == 0
+    assert receipt["failure"] == "BUDGET_ENDPOINT_OR_RETRY_REFUSED"
 
 
 def test_generated_post_stream_review_runs_without_dumping_payloads(tmp_path):

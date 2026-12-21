@@ -304,9 +304,10 @@ def test_proof_validators_use_selected_venv(tmp_path, monkeypatch, exit_codes):
         kernel_name="synthetic-approved-kernel",
         expected_python=python,
         expected_python_version=platform.python_version(),
-        scenario="sample_dirty",
+        scenario="retail_orders",
         prepare_only=False,
         credential_source="process",
+        budget_campaign_dir=tmp_path,
     )
     result = proof.run_proof(args, tmp_path / "source")
     record = json.loads((attempt / "evidence" / "evidence.json").read_text())

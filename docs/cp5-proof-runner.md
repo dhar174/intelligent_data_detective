@@ -41,8 +41,9 @@ absolute interpreter directly with `-m ipykernel_launcher`, have no environment
 overrides, and use the local provisioner without custom configuration. No
 fallback is permitted. Preparation verifies a real child interpreter, cwd,
 dependency versions, installation flag and disabled tracing through a separate
-observer request. **Zero production cells execute.** No credential loader is
-called and no model/embedding request is sent.
+observer request. It then verifies construction of the strict budget transport
+with a synthetic value. **Zero production cells execute.** No credential loader
+is called and no model or embedding request is sent.
 
 The attempt directory must not exist, even if empty. A preparation attempt
 cannot later be reused for execution. Any stale checkpoint, sidecar, resume
@@ -66,11 +67,15 @@ python run_notebook_live.py --proof \
   --kernel-name cp5-python312 \
   --expected-python /absolute/path/to/python \
   --expected-python-version 3.12.14 \
-  --scenario retail_orders --credential-source process
+  --scenario retail_orders --credential-source process \
+  --budget-campaign-dir /absolute/existing-dedicated-campaign-directory
 ```
 
-Repeat with `sample_dirty` and a new directory/kernel for the distinct second
-scenario. Only the notebook's existing two fixture choices are exposed. Proof
+After an independently approved retail attempt, use `sample_dirty`, a fresh
+attempt directory and kernel, the same campaign directory and pinned SHA, and
+`--budget-approved-first` with the verified retail attempt UUID. A failed or
+interrupted first attempt blocks a second attempt in that campaign. Only the
+notebook's existing two fixture choices are exposed. Proof
 mode fixes the notebook to the committed patched target; `IDD_NOTEBOOK` does not
 select an alternative. The effective Cell 51 request replaces the earlier Cell
 48 template: both are hashed separately. The runner preserves the model
@@ -92,6 +97,50 @@ Tracing is explicitly disabled. This is a source/runner isolation boundary, not
 an operating-system sandbox against arbitrary malicious Python code. Runner
 files, kernel connection files and configured caches live inside the attempt;
 the unchanged notebook's canonical artifact-path protections still apply.
+
+## Request budget
+
+The strict runner installs the transport after kernel identity verification and
+before any production cell. The shared transport covers the sync and async
+OpenAI SDK clients used by all 25 cloud chat roles in Cell 41 and the
+`init_embeddings("openai:text-embedding-3-small", ...)` path in Cell 37.
+Initial embedding work can run before the Cell 51 observer. The transport
+allows HTTPS POSTs to the default OpenAI Responses and embeddings endpoints
+only. It rejects alternate endpoints, hosted tools, remote image references,
+background work, non-Standard tiers, cache breakpoints, and SDK retries.
+Notebook-defined function tools execute locally. The kernel guard also refuses
+Tavily client construction and disables the embedding client's implicit
+tokenizer download. The local-model branch is inactive at the pinned revision.
+The validators run in a separate credential-free process.
+
+The campaign database atomically claims up to two launches at $2.50 each.
+Keep one dedicated campaign directory for a given authorization. A missing
+terminal record or a failed launch blocks the next claim. During a run the
+transport persists each reservation in `evidence/budget.json` before handing
+it to HTTP, including reservations for requests running concurrently. It stops
+admitting work on the first refusal or provider failure. Missing or inconsistent
+final usage, a broken connection, or an interrupted stream leaves the full
+reservation outstanding. A complete response can release unused reservation
+after metering from its own usage counters. A caller that catches a refusal
+cannot resume billable work or advance to the next notebook cell.
+
+The calculation uses Standard long-context rates plus 10% and the published
+1,050,000-token context bound for each Responses request. It sets a maximum of
+16,384 generated tokens including reasoning, disables implicit cache writes,
+and rejects explicit cache breakpoints. Embeddings use the documented per-input
+and per-request limits for text and actual lengths for token arrays. A Terra
+request at the full output allowance reserves $2.445168 until the result is
+accounted for. This deliberately permits an early stop when other work is in
+flight or the remaining budget cannot cover the whole reservation. An output
+limit can also lead to an incomplete response and stop the attempt.
+
+The receipt is a conservative local estimate under the dated pricing and API
+contract. It provides no provider invoice or evidence of live compatibility.
+Before authorizing a live attempt, verify the applicable pricing, account
+funding and API access, and dashboard attribution. Reconcile observed spend
+externally before authorizing a second attempt. [OpenAI pricing](https://developers.openai.com/api/docs/pricing)
+· [Responses request parameters](https://developers.openai.com/api/reference/resources/responses/methods/create)
+· [Embedding input limits](https://developers.openai.com/api/reference/resources/embeddings/methods/create).
 
 ## Evidence layout and schema v1
 
