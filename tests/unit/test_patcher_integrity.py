@@ -7,8 +7,9 @@ import sys
 import logging
 import os
 import re
+import shutil
 from types import SimpleNamespace
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, Iterable, List, Optional, Union
 from unittest.mock import MagicMock
 
 from PIL import Image
@@ -100,6 +101,66 @@ def generated_notebook():
         "second_bytes": second_bytes,
         "notebook": json.loads(second_bytes.decode("utf-8")),
     }
+
+
+def test_promoted_markdown_rebases_figures_without_changing_canonical_report(
+    generated_notebook, tmp_path
+):
+    working = tmp_path / "working"
+    artifact_dir = working / "artifacts" / "retail"
+    reports = artifact_dir / "reports"
+    plots = artifact_dir / "visualizations"
+    reports.mkdir(parents=True)
+    plots.mkdir()
+    (plots / "custom_chart.png").write_bytes(b"figure")
+    source_image = "../visualizations/custom_chart.png"
+    promoted_image = "artifacts/retail/visualizations/custom_chart.png"
+    markdown = reports / "final_report.md"
+    content = (
+        f'![Retail chart]({source_image} "Caption")\r\n\r\n'
+        f"[A regular link]({source_image})\r\n"
+        f"\x60![Inline example]({source_image})\x60\r\n"
+        f"\x60\x60\x60md\r\n![Fenced example]({source_image})\r\n\x60\x60\x60\r\n"
+        f"![After the fence]({source_image})\r\n"
+        "![Inline data](data:image/png;base64,AA==)\r\n"
+        "![Unresolved](../visualizations/missing.png)\r\n"
+    ).encode()
+    markdown.write_bytes(content)
+    html = reports / "final_report.html"
+    html_content = f'<img alt="Retail chart" src="{source_image}">'
+    html.write_text(html_content, encoding="utf-8")
+    destination = tmp_path / "results"
+
+    source = _cell_source(generated_notebook["notebook"], "persist_to_drive")
+    functions = [
+        _function_node(source, name) for name in ("_is_relative_to", "persist_to_drive")
+    ]
+    namespace = {
+        "PathlibPath": Path,
+        "Optional": Optional,
+        "Iterable": Iterable,
+        "WORKING_DIRECTORY": working,
+        "shutil": shutil,
+    }
+    exec(compile(ast.Module(body=functions, type_ignores=[]), "<Cell 7>", "exec"), namespace)
+    persist = namespace["persist_to_drive"]
+    persist(working, dst_root=destination)
+    persist(markdown, dst_root=destination)
+    persist(html, dst_root=destination)
+
+    expected = content.replace(
+        f'![Retail chart]({source_image}'.encode(), f'![Retail chart]({promoted_image}'.encode()
+    ).replace(
+        f"![After the fence]({source_image})".encode(),
+        f"![After the fence]({promoted_image})".encode(),
+    )
+    assert (destination / markdown.name).read_bytes() == expected
+    assert (destination / html.name).read_text(encoding="utf-8") == html_content.replace(
+        source_image, promoted_image
+    )
+    assert (destination / promoted_image).is_file()
+    assert (destination / markdown.relative_to(working)).read_bytes() == content
+    assert markdown.read_bytes() == content
 
 
 def test_required_replace_fails_fast_when_anchor_drifts():

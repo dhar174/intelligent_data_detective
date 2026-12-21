@@ -4087,72 +4087,80 @@ def main():
     else:
         print("⚠️  Cell idx 7: expected _is_colab() pattern not found — skipping")
 
-    # --- W13Y-HTML-ROOT-IMAGES: rewrite image refs when promoting report HTML to run root ---
+    # Rewrite image destinations when copying reports to the run root.
     src7 = join_source(c7["source"])
-    W13Y_GUARD = "# W13Y-HTML-ROOT-IMAGES: rewrite promoted HTML image refs"
+    W13Y_GUARD = "# Rewrite promoted report image references"
     if W13Y_GUARD not in src7 and "def persist_to_drive(" in src7:
         old = (
             "    def _should_ignore(name: str) -> bool:\n"
             "        return name in ignore_names\n"
         )
-        new = (
-            "    def _should_ignore(name: str) -> bool:\n"
-            "        return name in ignore_names\n\n"
-            f"    {W13Y_GUARD}\n"
-            "    def _rewrite_promoted_html_image_refs(source_html: PathlibPath, target_html: PathlibPath) -> None:\n"
-            '        if source_html.suffix.lower() != ".html":\n'
-            "            return\n"
-            "        try:\n"
-            "            import re as _html_re\n"
-            "            import os as _html_os\n"
-            '            html_text = target_html.read_text(encoding="utf-8", errors="replace")\n'
-            "            img_src_pattern = _html_re.compile(r'(<img\\b[^>]*?\\bsrc\\s*=\\s*)([\"\\\\\\'])(.*?)(\\2)', _html_re.IGNORECASE)\n"
-            "            def _replace_src(match):\n"
-            "                prefix, quote, ref = match.group(1), match.group(2), match.group(3)\n"
-            '                ref_str = str(ref or "").strip()\n'
-            '                if not ref_str or ref_str.startswith(("data:", "http://", "https://", "#")):\n'
-            "                    return match.group(0)\n"
-            '                source_ref = (source_html.parent / PathlibPath(ref_str.replace("/", _html_os.sep))).resolve()\n'
-            "                if not source_ref.exists() or not _is_relative_to(source_ref, WORKING_DIRECTORY):\n"
-            "                    return match.group(0)\n"
-            "                promoted_ref = (dst_root / source_ref.relative_to(WORKING_DIRECTORY)).resolve()\n"
-            "                if not promoted_ref.exists():\n"
-            "                    return match.group(0)\n"
-            '                rel_ref = _html_os.path.relpath(promoted_ref, target_html.parent).replace(_html_os.sep, "/")\n'
-            '                return f"{prefix}{quote}{rel_ref}{quote}"\n'
-            "            rewritten = img_src_pattern.sub(_replace_src, html_text)\n"
-            "            if rewritten != html_text:\n"
-            '                target_html.write_text(rewritten, encoding="utf-8")\n'
-            "        except Exception as exc:\n"
-            '            print(f"Warning: could not rewrite promoted HTML image refs for {target_html}: {exc}")\n'
-        )
-        if old in src7:
-            src7 = src7.replace(old, new, 1)
-            old_copy = (
-                "    else:\n"
-                "        target = dst_root / src.name\n"
-                "        target.parent.mkdir(parents=True, exist_ok=True)\n"
-                "        shutil.copy2(src, target)\n"
-            )
-            new_copy = (
-                "    else:\n"
-                "        target = dst_root / src.name\n"
-                "        target.parent.mkdir(parents=True, exist_ok=True)\n"
-                "        shutil.copy2(src, target)\n"
-                "        _rewrite_promoted_html_image_refs(src, target)\n"
-            )
-            if old_copy in src7:
-                src7 = src7.replace(old_copy, new_copy, 1)
-                c7["source"] = src7
-                c7["outputs"] = []
-                c7["execution_count"] = None
-                print(
-                    "✅ Cell idx 7: W13Y-HTML-ROOT-IMAGES patched promoted report HTML links"
-                )
-            else:
-                print("⚠️  W13Y-HTML-ROOT-IMAGES copy anchor not found")
+        new = old + "\n    " + W13Y_GUARD + "\n" + r"""
+    def _rewrite_promoted_report_images(source, target):
+        suffix = source.suffix.lower()
+        if suffix not in {".html", ".md"}:
+            return
+        import os as _report_os
+        import re as _report_re
+
+        source_root = WORKING_DIRECTORY.resolve()
+
+        def _rewrite_ref(match):
+            ref = match.group("ref")
+            if not ref or ref.lower().startswith(("data:", "#", "//")) or "://" in ref:
+                return match.group(0)
+            try:
+                original = (source.parent / ref.replace("\\", "/")).resolve()
+            except (OSError, ValueError):
+                return match.group(0)
+            if not original.is_relative_to(source_root) or not original.is_file():
+                return match.group(0)
+            promoted = (dst_root / original.relative_to(source_root)).resolve()
+            if not promoted.is_relative_to(dst_root.resolve()) or not promoted.is_file():
+                return match.group(0)
+            relative = _report_os.path.relpath(promoted, target.parent).replace(_report_os.sep, "/")
+            start, end = (pos - match.start() for pos in match.span("ref"))
+            return match.group(0)[:start] + relative + match.group(0)[end:]
+
+        html_image = r"<img\b[^>]*?\bsrc\s*=\s*(?P<quote>[\x22\x27])(?P<ref>.*?)(?P=quote)"
+        with target.open("r", encoding="utf-8", newline="") as stream:
+            text = stream.read()
+        if suffix == ".html":
+            rewritten = _report_re.sub(html_image, _rewrite_ref, text, flags=_report_re.I)
         else:
-            print("⚠️  W13Y-HTML-ROOT-IMAGES helper anchor not found")
+            # The canonical renderer emits inline Markdown images. Preserve
+            # captions, optional titles, and literal image examples in code.
+            markdown_image = (
+                r"(?m)(?P<code>^[ ]{0,3}(?P<fence>\x60{3,}|~{3,})[^\r\n]*\r?\n"
+                r"[\s\S]*?(?:^[ ]{0,3}(?P=fence)[ \t]*\r?$|\Z)|"
+                r"(?P<ticks>\x60+)[^\r\n]*?(?P=ticks))|"
+                r"(?<!\\)!\[[^\]\r\n]*\]\((?P<ref>[^\s)]+)"
+                r"(?:[ \t]+(?P<title>[\x22\x27])[^\r\n]*?(?P=title))?\)"
+            )
+            rewritten = _report_re.sub(
+                markdown_image,
+                lambda match: match.group(0) if match.group("code") else _rewrite_ref(match),
+                text,
+            )
+        if rewritten != text:
+            with target.open("w", encoding="utf-8", newline="") as stream:
+                stream.write(rewritten)
+"""
+        src7 = replace_required(src7, old, new, patch_id=W13Y_GUARD)
+        copy_file = (
+            "    else:\n"
+            "        target = dst_root / src.name\n"
+            "        target.parent.mkdir(parents=True, exist_ok=True)\n"
+            "        shutil.copy2(src, target)\n"
+        )
+        c7["source"] = replace_required(
+            src7,
+            copy_file,
+            copy_file + "        _rewrite_promoted_report_images(src, target)\n",
+            patch_id=W13Y_GUARD,
+        )
+        c7["outputs"] = []
+        c7["execution_count"] = None
 
     # --- Patch cell idx 7 (also): fix bool_or reducer to handle None initial values ---
     # operator.or_(None, True) raises TypeError — so data_cleaning_complete stays None
