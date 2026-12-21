@@ -272,12 +272,26 @@ def test_native_outline_rejects_ungrounded_figure_references(
 
 @pytest.mark.parametrize("assigned", [False, True])
 @pytest.mark.parametrize("corrected", [True, False])
-def test_native_section_blank_figure_gets_one_paired_correction(
-    tmp_path, report_state, assigned, corrected
+@pytest.mark.parametrize("invalid", ["blank", "retail-mismatch"])
+def test_native_section_bad_reference_gets_one_paired_correction(
+    tmp_path, report_state, assigned, corrected, invalid
 ):
     section = report_state["section"]
     figure = section.expected_figures[0]
-    blank = figure.model_copy(update={"visualization_id": "", "path": ""})
+    if invalid == "retail-mismatch":
+        figure = figure.model_copy(update={
+            "visualization_id": "product_line_revenue",
+            "path": str(tmp_path / "custom_086ea58378604136be0daabaadc2b02c.png"),
+        })
+        report_state["viz_results"] = [figure]
+        section = section.model_copy(update={"expected_figures": [figure]})
+        report_state["section"] = section
+        proposed = figure.model_copy(update={
+            "visualization_id": "product_line_net_revenue",
+            "path": str(tmp_path / "custom_"),
+        })
+    else:
+        proposed = figure.model_copy(update={"visualization_id": "", "path": ""})
     if not assigned:
         section = section.model_copy(update={"expected_figures": []})
         report_state["section"] = section
@@ -291,10 +305,11 @@ def test_native_section_blank_figure_gets_one_paired_correction(
         expected_figures=section.expected_figures,
         content="Revenue varies by region." if assigned else "Methods and caveats.",
     )
-    bad = good.model_copy(update={"expected_figures": [blank]})
+    bad = good.model_copy(update={"expected_figures": [proposed]})
+    corrected_proposal = good.model_copy(update={"expected_figures": []})
     model = ControlledChatModel(
         response_name="Section",
-        payload=(good if corrected else bad).model_dump(),
+        payload=(corrected_proposal if corrected else bad).model_dump(),
         scripted_responses=[{"name": "Section", "args": bad.model_dump()}],
     )
     ns, _ = report_agent(tmp_path, "section", good, model=model)
@@ -312,9 +327,7 @@ def test_native_section_blank_figure_gets_one_paired_correction(
     assert error.name == "Section"
     assert error.tool_call_id == "controlled-call-1"
     assert error.status == "error"
-    assert (
-        "exact assigned figure IDs and paths" if assigned else "expected_figures=[]"
-    ) in error.content
+    assert "expected_figures=[]" in error.content
     assert section.expected_figures == good.expected_figures
 
 
@@ -336,6 +349,31 @@ def test_native_section_rejects_fabricated_figure(tmp_path, report_state):
     ns, _ = report_agent(tmp_path, "section", response)
     with pytest.raises(ValueError, match="(?i)(figure|inventory)"):
         ns["section_worker"](report_state)
+
+
+def test_native_section_empty_response_uses_only_assigned_grounded_figures(
+    tmp_path, report_state
+):
+    original = report_state["section"]
+    assigned = original.expected_figures[:1]
+    section = original.model_copy(update={"expected_figures": assigned})
+    report_state["section"] = section
+    response = Section(
+        **FLAGS,
+        name=section.name,
+        section_num=section.section_num,
+        description=section.description,
+        goals=section.goals,
+        data_signals=[],
+        expected_figures=[],
+        content="The assigned figure shows regional variation.",
+    )
+    ns, model = report_agent(tmp_path, "section", response)
+    result = ns["section_worker"](report_state)["sections"][0]
+    assert result.expected_figures == assigned
+    assert result.expected_figures[0] is not assigned[0]
+    assert response.expected_figures == []
+    assert len(model._requests) == 1
 
 
 @pytest.mark.parametrize("field", ["path", "visualization_id"])

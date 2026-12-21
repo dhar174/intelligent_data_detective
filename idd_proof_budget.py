@@ -596,7 +596,7 @@ def read_receipt(path, *, require_idle=False):
         raise BudgetError("BUDGET_RECEIPT_INVALID") from exc
 
 
-def claim_attempt(path, attempt_id, sha, scenario, approved_first):
+def claim_attempt(path, attempt_id, sha, scenario, approved_first, approved_retry=None):
     with closing(sqlite3.connect(path, isolation_level=None)) as db:
         db.execute("BEGIN IMMEDIATE")
         db.execute(
@@ -609,8 +609,23 @@ def claim_attempt(path, attempt_id, sha, scenario, approved_first):
         if len(history) >= MAX_ATTEMPTS:
             raise BudgetError("BUDGET_CAMPAIGN_EXHAUSTED")
         if not history:
-            if scenario != "retail_orders" or approved_first is not None:
+            if (
+                scenario != "retail_orders"
+                or approved_first is not None
+                or approved_retry is not None
+            ):
                 raise BudgetError("BUDGET_FIRST_ATTEMPT_MUST_BE_RETAIL")
+        elif approved_retry is not None:
+            previous_id, previous_sha, previous_scenario, previous_status = history[0]
+            if (
+                approved_first is not None
+                or previous_id != approved_retry
+                or previous_sha == sha
+                or previous_scenario != "retail_orders"
+                or previous_status != "FAILED"
+                or scenario != "retail_orders"
+            ):
+                raise BudgetError("BUDGET_CAMPAIGN_RETRY_REFUSED")
         elif (
             history != [(approved_first, sha, "retail_orders", "VALIDATED")]
             or scenario != "sample_dirty"

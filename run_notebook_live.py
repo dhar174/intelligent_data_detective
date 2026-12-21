@@ -776,6 +776,10 @@ def main():
         "--budget-approved-first",
         help="Proof execution only: retail attempt UUID after independent review, for sample_dirty.",
     )
+    parser.add_argument(
+        "--budget-approved-retry",
+        help="Proof execution only: owner-authorized retry of the named failed retail attempt on a revised SHA.",
+    )
     args = parser.parse_args()
 
     if args.proof:
@@ -791,6 +795,7 @@ def main():
         or args.credential_source != "none"
         or args.budget_campaign_dir
         or args.budget_approved_first
+        or args.budget_approved_retry
     ):
         parser.error("proof options require --proof")
 

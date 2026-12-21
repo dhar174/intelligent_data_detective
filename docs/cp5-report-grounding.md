@@ -10,6 +10,12 @@ Each reference must identify exactly one inventory entry. A missing ID or path
 can be filled from that entry; invented or conflicting references fail. The
 canonical facade re-exports both functions with object identity preserved.
 
+Section prose comes from the native Section response. The renderer receives
+figure metadata from the section's grounded outline assignment, so the worker
+can return an empty `expected_figures` list without retyping long paths. A
+nonempty proposal must match assigned entries. An invalid native proposal gets
+the existing single paired correction before the worker fails closed.
+
 The notebook supplies runtime context and calls these canonical helpers. It
 does not contain a second implementation of the validation rules. Canonical
 `idd_graph.dispatch_sections` forwards both visualization channels and the

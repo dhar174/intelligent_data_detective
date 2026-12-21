@@ -1168,7 +1168,10 @@ def run_proof(args, source):
             raise ProofError("PREPARATION_MUST_BE_NO_KEY")
         campaign_dir = getattr(args, "budget_campaign_dir", None)
         approved_first = getattr(args, "budget_approved_first", None)
-        if args.prepare_only and (campaign_dir is not None or approved_first is not None):
+        approved_retry = getattr(args, "budget_approved_retry", None)
+        if args.prepare_only and any(
+            value is not None for value in (campaign_dir, approved_first, approved_retry)
+        ):
             raise ProofError("PREPARATION_MUST_BE_OUTSIDE_CAMPAIGN")
         if not args.prepare_only:
             if campaign_dir is None:
@@ -1212,9 +1215,12 @@ def run_proof(args, source):
             if path.is_symlink():
                 raise ProofError("BUDGET_CAMPAIGN_DIRECTORY_INVALID")
             claim_attempt(
-                path, evidence.data["attempt_id"], args.source_sha, args.scenario, approved_first
+                path, evidence.data["attempt_id"], args.source_sha, args.scenario,
+                approved_first, approved_retry,
             )
             campaign_path = path
+            if approved_retry is not None:
+                evidence.data["budget_retry_of"] = approved_retry
         evidence.save()
         env = child_environment(
             workspace, args.scenario, args.credential_source, os.environ

@@ -365,3 +365,21 @@ def test_campaign_stops_after_failure_even_with_approval_argument(tmp_path):
     budget.finish_attempt(path, "first", False)
     with pytest.raises(budget.BudgetError, match="BUDGET_CAMPAIGN_STOPPED"):
         budget.claim_attempt(path, "second", "sha", "sample_dirty", "first")
+
+
+def test_explicit_retail_retry_consumes_the_second_slot_in_the_same_campaign(tmp_path):
+    path = tmp_path / "budget.sqlite"
+    budget.claim_attempt(path, "first", "old-sha", "retail_orders", None)
+    with pytest.raises(budget.BudgetError, match="BUDGET_CAMPAIGN_RETRY_REFUSED"):
+        budget.claim_attempt(path, "retry", "fixed-sha", "retail_orders", None, "first")
+    budget.finish_attempt(path, "first", False)
+    with pytest.raises(budget.BudgetError, match="BUDGET_CAMPAIGN_STOPPED"):
+        budget.claim_attempt(path, "retry", "fixed-sha", "retail_orders", None)
+    with pytest.raises(budget.BudgetError, match="BUDGET_CAMPAIGN_RETRY_REFUSED"):
+        budget.claim_attempt(path, "retry", "old-sha", "retail_orders", None, "first")
+    with pytest.raises(budget.BudgetError, match="BUDGET_CAMPAIGN_RETRY_REFUSED"):
+        budget.claim_attempt(path, "retry", "fixed-sha", "retail_orders", None, "different")
+    budget.claim_attempt(path, "retry", "fixed-sha", "retail_orders", None, "first")
+    budget.finish_attempt(path, "retry", True)
+    with pytest.raises(budget.BudgetError, match="BUDGET_CAMPAIGN_EXHAUSTED"):
+        budget.claim_attempt(path, "third", "fixed-sha", "sample_dirty", "retry")

@@ -117,7 +117,11 @@ The validators run in a separate credential-free process.
 The campaign database atomically claims up to two launches at $5 each,
 with a $10 total ceiling.
 Keep one dedicated campaign directory for a given authorization. A missing
-terminal record or a failed launch blocks the next claim. During a run the
+terminal record blocks the next claim. When Charles explicitly authorizes a
+retry after a terminal retail failure, pass `--budget-approved-retry` with that
+attempt UUID, use a revised SHA and fresh directory, and retain the same campaign
+database. The first attempt retains its slot and the retry consumes the second.
+A failed launch otherwise blocks the next claim. During a run the
 transport persists each reservation in `evidence/budget.json` before handing
 it to HTTP, including reservations for requests running concurrently. It stops
 admitting work on the first refusal or provider failure. Missing or inconsistent

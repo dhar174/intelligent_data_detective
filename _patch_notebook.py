@@ -1118,16 +1118,22 @@ def _cp5_report_runtime_context(state, task, schema, inventory, draft=None, memo
         from dataclasses import replace as replace_response
         from langchain.agents.middleware import wrap_model_call
 
-        blank_figure_error = "idd_section_blank_figure"
+        section_figure_error = "idd_section_figure_reference"
 
         @wrap_model_call
         def guard_section_figures(request, handler):
             response = handler(request)
             result = response.structured_response
-            if not isinstance(result, Section) or not result.finished_this_task or not any(
-                not str(figure.visualization_id or "").strip() and not str(figure.path or "").strip()
-                for figure in result.expected_figures
-            ):
+            if not isinstance(result, Section) or not result.finished_this_task or not result.expected_figures:
+                return response
+            from idd_tools import ground_report_figures
+
+            assigned = request.state.get("section")
+            try:
+                ground_report_figures(getattr(assigned, "expected_figures", None) or [], result)
+            except ValueError:
+                pass
+            else:
                 return response
 
             # Reject the proposed completion without rewriting its figures.
@@ -1137,11 +1143,11 @@ def _cp5_report_runtime_context(state, task, schema, inventory, draft=None, memo
                           and history[i].name == "runtime_context"), None)
             if start is None or any(
                 isinstance(message, ToolMessage) and message.name == "Section"
-                and message.status == "error" and message.artifact == blank_figure_error
+                and message.status == "error" and message.artifact == section_figure_error
                 for message in history[start + 1:]
             ):
                 raise ValueError(
-                    "Report figure reference is missing both ID and path. "
+                    "Report figure reference does not identify an assigned figure. "
                     "No further correction round is available for this section assignment."
                 )
 
@@ -1155,18 +1161,13 @@ def _cp5_report_runtime_context(state, task, schema, inventory, draft=None, memo
                     or assistant.tool_calls[0]["id"] != receipt.tool_call_id):
                 raise ValueError("Section figure correction requires one paired native response")
 
-            assigned = request.state.get("section")
-            instruction = (
-                "Copy the exact assigned figure IDs and paths from the section context."
-                if getattr(assigned, "expected_figures", None)
-                else "This section has no assigned figures. Submit expected_figures=[]."
-            )
             error = receipt.model_copy(update={
                 "status": "error",
-                "artifact": blank_figure_error,
+                "artifact": section_figure_error,
                 "content": (
-                    "Section rejected: an expected_figures entry has neither an ID nor a path. "
-                    + instruction + " Submit a corrected Section with no placeholder figure objects."
+                    "Section rejected: a figure ID or path does not match an assigned figure. "
+                    "Submit a corrected Section with expected_figures=[]. "
+                    "The report renderer attaches the assigned figures. Refer to them by title in prose."
                 ),
             })
             return replace_response(response, result=[assistant, error], structured_response=None)
@@ -1185,13 +1186,15 @@ def _cp5_report_runtime_context(state, task, schema, inventory, draft=None, memo
         text = replace(text, '    user_t = f"""Write the section titled:',
             '    section = _cp5_ground_report_figures(state, section)\n    user_t = f"""Write the section titled:')
         text = replace(text, '    _w13h_section_state = {', '''    rendered.append(HumanMessage(name="runtime_context", content=(
-        ("Copy the exact IDs and paths of the assigned figures into Section.expected_figures. "
-         if section.expected_figures else "This section has no assigned figures. Submit expected_figures=[]. ")
-        + "Do not submit blank figure objects or invent figures or paths. "
-          "Complete using the Section response tool.")))
+        "Submit expected_figures=[] in the Section response. The report renderer attaches "
+        "the assigned inventory entries. Refer to those figures by title in prose and do not "
+        "write local image links or invent figures. Complete using the Section response tool.")))
     _w13h_section_state = {''')
-        return replace(text, '    content = section_text.content\n',
-            '    section_text = _cp5_ground_report_figures(state, section_text)\n    content = section_text.content\n')
+        return replace(text, '    content = section_text.content\n', '''    from idd_tools import ground_report_figures
+    section_text = ground_report_figures(section.expected_figures, section_text)
+    section_text.expected_figures = [figure.model_copy(deep=True) for figure in section.expected_figures]
+    content = section_text.content
+''')
 
     def packager(text):
         start = text.index("    # Fix AL-2: focused report_packager task")
