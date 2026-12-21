@@ -41,8 +41,9 @@ absolute interpreter directly with `-m ipykernel_launcher`, have no environment
 overrides, and use the local provisioner without custom configuration. No
 fallback is permitted. Preparation verifies a real child interpreter, cwd,
 dependency versions, installation flag and disabled tracing through a separate
-observer request. **Zero production cells execute.** No credential loader is
-called and no model/embedding request is sent.
+observer request. It then verifies construction of the strict budget transport
+with a synthetic value. **Zero production cells execute.** No credential loader
+is called and no model or embedding request is sent.
 
 The attempt directory must not exist, even if empty. A preparation attempt
 cannot later be reused for execution. Any stale checkpoint, sidecar, resume
@@ -66,14 +67,22 @@ python run_notebook_live.py --proof \
   --kernel-name cp5-python312 \
   --expected-python /absolute/path/to/python \
   --expected-python-version 3.12.14 \
-  --scenario retail_orders --credential-source process
+  --scenario retail_orders --credential-source process \
+  --budget-campaign-dir /absolute/existing-dedicated-campaign-directory
 ```
 
-Repeat with `sample_dirty` and a new directory/kernel for the distinct second
-scenario. Only the notebook's existing two fixture choices are exposed. Proof
+After an independently approved retail attempt, use `sample_dirty`, a fresh
+attempt directory and kernel, the same campaign directory and pinned SHA, and
+`--budget-approved-first` with the verified retail attempt UUID. A failed or
+interrupted first attempt blocks a second attempt in that campaign. Only the
+notebook's existing two fixture choices are exposed. Proof
 mode fixes the notebook to the committed patched target; `IDD_NOTEBOOK` does not
 select an alternative. The effective Cell 51 request replaces the earlier Cell
-48 template: both are hashed separately. No prompt/model/retry tuning occurs.
+48 template: both are hashed separately. The runner preserves the model
+configuration committed to the pinned notebook. The cloud roles use
+`gpt-6.1-terra` or `gpt-6-luna` through the Responses API, with explicit
+`low`, `medium`, or `high` reasoning effort. The proof observer records these
+settings for every role.
 
 Proof mode rejects `--resume`, legacy preflight and LangSmith checks. It requires
 installation suppression, uses `allow_errors=False`, `force_raise_errors=True`
@@ -88,6 +97,71 @@ Tracing is explicitly disabled. This is a source/runner isolation boundary, not
 an operating-system sandbox against arbitrary malicious Python code. Runner
 files, kernel connection files and configured caches live inside the attempt;
 the unchanged notebook's canonical artifact-path protections still apply.
+
+## Request budget
+
+The strict runner installs the transport after kernel identity verification and
+before any production cell. The shared transport covers the sync and async
+OpenAI SDK clients used by all 25 cloud chat roles in Cell 41 and the
+`init_embeddings("openai:text-embedding-3-small", ...)` path in Cell 37.
+Initial embedding work can run before the Cell 51 observer. The transport
+allows HTTPS POSTs to the default OpenAI Responses and embeddings endpoints
+only. It accepts text and inline images in local visualization tool results.
+It rejects alternate endpoints, hosted tools, remote image references,
+background work, non-Standard tiers, cache breakpoints, and SDK retries.
+Strict mode removes the Python REPL, the pandas expression-based row deletion
+tool, web search, and unrestricted multi-file loading from the model's tools.
+Their entry points also refuse calls in the strict kernel. Analysis, cleaning,
+and visualization use the remaining structured tools. Report an unmet plot
+requirement as a blocker if the built-in plots cannot produce it. The optional
+graph preview prints Mermaid source locally in strict mode.
+
+The kernel attests a Python audit hook before the first production cell. It
+blocks child process execution and refuses Python internet-socket creation and
+connection outside the reserved transport. DNS resolution is restricted to the fixed
+provider hostname. The transport reserves the request before entering that
+scope. Refusals latch in the ledger even if a notebook cell catches the error.
+The kernel guard also refuses Tavily client construction and disables the
+embedding client's implicit tokenizer download. This boundary assumes the pinned
+notebook and dependencies are trusted. It does not sandbox native code or arbitrary
+Python executed outside the supported tool surface. The local-model branch is
+inactive in strict proof, and validators run in a credential-free process.
+
+The campaign database atomically claims up to two launches at $5 each,
+with a $10 total ceiling.
+Keep one dedicated campaign directory for a given authorization. A missing
+terminal record blocks the next claim. When Charles explicitly authorizes a
+retry after a terminal retail failure, pass `--budget-approved-retry` with that
+attempt UUID, use a revised SHA and fresh directory, and retain the same campaign
+database. The first attempt retains its slot and the retry consumes the second.
+A failed launch otherwise blocks the next claim. During a run the
+transport persists each reservation in `evidence/budget.json` before handing
+it to HTTP, including reservations for requests running concurrently. It stops
+admitting work on the first refusal or provider failure. Missing or inconsistent
+final usage, a broken connection, or an interrupted stream leaves the full
+reservation outstanding. A complete response can release unused reservation
+after metering from its own usage counters. A caller that catches a refusal
+cannot resume billable work or advance to the next notebook cell.
+
+The calculation uses Standard long-context rates plus 10% and the published
+1,050,000-token context bound for each Responses request. It sets a maximum of
+16,384 generated tokens including reasoning, disables implicit cache writes,
+and rejects explicit cache breakpoints. Embeddings use the documented per-input
+and per-request limits for text and actual lengths for token arrays. A Terra
+request at the full output allowance reserves $2.445168 until the result is
+accounted for. Two such Terra requests can be admitted together at the start
+of a $5 attempt. Adding a full Luna reservation concurrently would require
+$5.1348528 and is refused. The guard can stop early whenever the remaining
+budget cannot cover the whole reservation. An output limit can also lead to
+an incomplete response and stop the attempt.
+
+The receipt is a conservative local estimate under the dated pricing and API
+contract. It provides no provider invoice or evidence of live compatibility.
+Before authorizing a live attempt, verify the applicable pricing, account
+funding and API access, and dashboard attribution. Reconcile observed spend
+externally before authorizing a second attempt. [OpenAI pricing](https://developers.openai.com/api/docs/pricing)
+· [Responses request parameters](https://developers.openai.com/api/reference/resources/responses/methods/create)
+· [Embedding input limits](https://developers.openai.com/api/reference/resources/embeddings/methods/create).
 
 ## Evidence layout and schema v1
 
@@ -247,21 +321,12 @@ Do not commit raw credentials, connection files, personal inputs or bulky output
 
 ## Spend-control decision and stop gate
 
-The proposed **$5 campaign / $2.50 per attempt is not approved**. Two attempts is
-a campaign policy, not a monetary guarantee. Account for all retries, embeddings,
-reasoning and image-input usage, including failed attempts. Provider alerts only
-notify; they do not enforce limits. Provider-enforced limits can be delayed and
-must not be represented as an exact hard cap without supporting evidence.
-
-Available approaches include operator monitoring with conservative headroom
-(delayed visibility, no exact guarantee), provider project restrictions/limits
-(verify actual enforcement and timing), or a separately reviewed request-level
-reservation mechanism (more engineering and assumptions about in-flight usage).
-This task implements none of them and changes no provider settings. Select and
-approve a policy before live work; do not infer permission from this CLI.
-
-Stop for Antigravity's independent review and Charles's acceptance. Do not merge,
-close roadmap issues, release, or run CP5 under this implementation task.
+The runner accounts for embeddings, reasoning, image inputs, and outstanding
+requests from failed attempts. Provider dashboard alerts can arrive after
+requests have been billed. Review the local budget receipt alongside the
+provider's recorded spend. The local ceiling does not authorize a live run.
+Obtain independent review of the exact candidate and Charles's acceptance
+before any provider execution.
 
 ## Implementation verification and limitations
 

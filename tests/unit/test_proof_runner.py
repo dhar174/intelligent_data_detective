@@ -1,5 +1,6 @@
 """CP5-A regressions: proof setup must fail before any analytical execution."""
 
+import ast
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -303,9 +304,10 @@ def test_proof_validators_use_selected_venv(tmp_path, monkeypatch, exit_codes):
         kernel_name="synthetic-approved-kernel",
         expected_python=python,
         expected_python_version=platform.python_version(),
-        scenario="sample_dirty",
+        scenario="retail_orders",
         prepare_only=False,
         credential_source="process",
+        budget_campaign_dir=tmp_path,
     )
     result = proof.run_proof(args, tmp_path / "source")
     record = json.loads((attempt / "evidence" / "evidence.json").read_text())
@@ -551,10 +553,49 @@ def test_delayed_finalization_preserves_identifier_bindings(associated_attempt, 
         proof.associate_outputs(workspace, observations, directory, execution=execution)
 
 
+def test_notebook_cloud_roles_match_proof_model_configuration():
+    proof = proof_module()
+    path = Path(__file__).resolve().parents[2] / proof.NOTEBOOK
+    notebook = json.loads(path.read_text(encoding="utf-8"))
+    source = "".join(notebook["cells"][41]["source"])
+    models = {}
+    for assignment in ast.parse(source).body:
+        if not isinstance(assignment, ast.Assign) or not isinstance(
+            assignment.targets[0], ast.Name
+        ):
+            continue
+        role = assignment.targets[0].id
+        if role in proof.MODEL_ROLES:
+            cloud_model = assignment.value.body
+            settings = {keyword.arg: keyword.value for keyword in cloud_model.keywords}
+            models[role] = SimpleNamespace(
+                model_name=ast.literal_eval(settings["model"]),
+                reasoning=ast.literal_eval(settings["reasoning"]),
+                use_responses_api=ast.literal_eval(settings["use_responses_api"]),
+            )
+
+    record = proof.observe_namespace(
+        {
+            **models,
+            "sample_prompt_text": "test input",
+            "RUNTIME": SimpleNamespace(_config={}),
+            "MEM_EMBEDDINGS": SimpleNamespace(model="text-embedding-3-small"),
+            "DIM": 1536,
+        },
+        "request",
+    )
+    assert set(record["models"]) == set(proof.MODEL_ROLES)
+    roles = record["models"].values()
+    assert {role["model"] for role in roles} == {"gpt-6.1-terra", "gpt-6-luna"}
+    assert {role["settings"]["reasoning_effort"] for role in roles} == {
+        "low", "medium", "high"
+    }
+
+
 def test_actual_model_and_embedding_settings_are_allowlisted():
     proof = proof_module()
     model = SimpleNamespace(
-        model_name="gpt-5-nano",
+        model_name="gpt-6-luna",
         reasoning={"effort": "low", "summary": "auto"},
         model_kwargs={"text": {"verbosity": "low"}},
         max_retries=2,

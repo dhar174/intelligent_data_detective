@@ -767,6 +767,19 @@ def main():
         default="none",
         help="Proof only: none for preparation; explicit process OPENAI_API_KEY for future authorized execution. No dotenv/Windows lookup.",
     )
+    parser.add_argument(
+        "--budget-campaign-dir",
+        type=Path,
+        help="Proof execution only: existing dedicated directory shared by both approved attempts.",
+    )
+    parser.add_argument(
+        "--budget-approved-first",
+        help="Proof execution only: retail attempt UUID after independent review, for sample_dirty.",
+    )
+    parser.add_argument(
+        "--budget-approved-retry",
+        help="Proof execution only: owner-authorized retry of the named failed retail attempt on a revised SHA.",
+    )
     args = parser.parse_args()
 
     if args.proof:
@@ -780,6 +793,9 @@ def main():
         or args.expected_python_version
         or args.scenario
         or args.credential_source != "none"
+        or args.budget_campaign_dir
+        or args.budget_approved_first
+        or args.budget_approved_retry
     ):
         parser.error("proof options require --proof")
 

@@ -7,8 +7,9 @@ import sys
 import logging
 import os
 import re
+import shutil
 from types import SimpleNamespace
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, Iterable, List, Optional, Union
 from unittest.mock import MagicMock
 
 from PIL import Image
@@ -100,6 +101,95 @@ def generated_notebook():
         "second_bytes": second_bytes,
         "notebook": json.loads(second_bytes.decode("utf-8")),
     }
+
+
+@pytest.mark.parametrize(
+    ("opener", "closer"),
+    [("~" * 3, "~" * 3), ("~" * 4, "~" * 6), ("\x60" * 3, "\x60" * 4),
+     ("\x60" * 5, "\x60" * 5)],
+)
+def test_promoted_markdown_rebases_figures_without_changing_canonical_report(
+    generated_notebook, tmp_path, opener, closer,
+):
+    working = tmp_path / "working"
+    artifact_dir = working / "artifacts" / "retail"
+    reports = artifact_dir / "reports"
+    plots = artifact_dir / "visualizations"
+    reports.mkdir(parents=True)
+    plots.mkdir()
+    (plots / "custom_chart.png").write_bytes(b"figure")
+    source_image = "../visualizations/custom_chart.png"
+    promoted_image = "artifacts/retail/visualizations/custom_chart.png"
+    markdown = reports / "final_report.md"
+    content = (
+        f'![Retail chart]({source_image} "Caption")\r\n\r\n'
+        f"[A regular link]({source_image})\r\n"
+        f"\x60![Inline example]({source_image})\x60\r\n"
+        f"{opener}md\r\n{opener[:-1]}\r\n![Fenced example]({source_image})\r\n"
+        f"  {closer} \t\r\n"
+        f"![After the fence]({source_image})\r\n"
+        "![Inline data](data:image/png;base64,AA==)\r\n"
+        "![Unresolved](../visualizations/missing.png)\r\n"
+    ).encode()
+    markdown.write_bytes(content)
+    html = reports / "final_report.html"
+    html_content = f'<img alt="Retail chart" src="{source_image}">'
+    html.write_text(html_content, encoding="utf-8")
+    destination = tmp_path / "results"
+
+    source = _cell_source(generated_notebook["notebook"], "persist_to_drive")
+    functions = [
+        _function_node(source, name) for name in ("_is_relative_to", "persist_to_drive")
+    ]
+    namespace = {
+        "PathlibPath": Path,
+        "Optional": Optional,
+        "Iterable": Iterable,
+        "WORKING_DIRECTORY": working,
+        "shutil": shutil,
+    }
+    exec(compile(ast.Module(body=functions, type_ignores=[]), "<Cell 7>", "exec"), namespace)
+    persist = namespace["persist_to_drive"]
+    persist(working, dst_root=destination)
+    persist(markdown, dst_root=destination)
+    persist(html, dst_root=destination)
+
+    expected = content.replace(
+        f'![Retail chart]({source_image}'.encode(), f'![Retail chart]({promoted_image}'.encode()
+    ).replace(
+        f"![After the fence]({source_image})".encode(),
+        f"![After the fence]({promoted_image})".encode(),
+    )
+    assert (destination / markdown.name).read_bytes() == expected
+    assert (destination / html.name).read_text(encoding="utf-8") == html_content.replace(
+        source_image, promoted_image
+    )
+    assert (destination / promoted_image).is_file()
+    assert (destination / markdown.relative_to(working)).read_bytes() == content
+    assert markdown.read_bytes() == content
+
+
+def test_strict_notebook_hides_dynamic_tools_and_guards_their_entry_points(generated_notebook):
+    source = _cell_source(generated_notebook["notebook"], "python_repl_tool")
+    tree = ast.parse(source)
+    rejected = {"python_repl_tool", "delete_rows", "search_web_for_context", "load_multiple_files"}
+    for strict in (True, False):
+        group = [SimpleNamespace(name=name) for name in sorted(rejected | {"create_histogram"})]
+        namespace = {"_cp5_budget_boundary_active": lambda: strict}
+        for name in ("analyst_tools", "init_analyst_tools", "data_cleaning_tools",
+                     "file_writer_tools", "visualization_tools", "report_generator_tools"):
+            namespace[name] = list(group)
+        exec(compile(ast.Module(body=[tree.body[-1]], type_ignores=[]), "<tools>", "exec"), namespace)
+        for name in ("analyst_tools", "init_analyst_tools", "data_cleaning_tools",
+                     "file_writer_tools", "visualization_tools", "report_generator_tools"):
+            assert {tool.name for tool in namespace[name]} == (
+                {"create_histogram"} if strict else rejected | {"create_histogram"}
+            )
+
+    for name in rejected:
+        node = _function_node(source, name)
+        first = node.body[1] if ast.get_docstring(node) is not None else node.body[0]
+        assert ast.unparse(first) == "_cp5_refuse_dynamic_tool()"
 
 
 def test_required_replace_fails_fast_when_anchor_drifts():
@@ -5211,9 +5301,9 @@ def _compile_generated_delete_rows(notebook, registry):
         node
         for node in tree.body
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and node.name in ("_build_query_view", "delete_rows")
+        and node.name in ("_cp5_refuse_dynamic_tool", "_build_query_view", "delete_rows")
     ]
-    assert len(target_nodes) == 2, f"expected 2 nodes, got {len(target_nodes)}"
+    assert len(target_nodes) == 3, f"expected 3 nodes, got {len(target_nodes)}"
     for node in target_nodes:
         if node.name == "delete_rows":
             node.decorator_list = []
@@ -5238,6 +5328,7 @@ def _compile_generated_delete_rows(notebook, registry):
         "List": List,
         "Dict": Dict,
         "global_df_registry": registry,
+        "_cp5_budget_policy": None,
         "get_global_df_registry": lambda: registry,
         "_tool_error": _tool_error,
     }

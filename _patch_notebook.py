@@ -1118,16 +1118,22 @@ def _cp5_report_runtime_context(state, task, schema, inventory, draft=None, memo
         from dataclasses import replace as replace_response
         from langchain.agents.middleware import wrap_model_call
 
-        blank_figure_error = "idd_section_blank_figure"
+        section_figure_error = "idd_section_figure_reference"
 
         @wrap_model_call
         def guard_section_figures(request, handler):
             response = handler(request)
             result = response.structured_response
-            if not isinstance(result, Section) or not result.finished_this_task or not any(
-                not str(figure.visualization_id or "").strip() and not str(figure.path or "").strip()
-                for figure in result.expected_figures
-            ):
+            if not isinstance(result, Section) or not result.finished_this_task or not result.expected_figures:
+                return response
+            from idd_tools import ground_report_figures
+
+            assigned = request.state.get("section")
+            try:
+                ground_report_figures(getattr(assigned, "expected_figures", None) or [], result)
+            except ValueError:
+                pass
+            else:
                 return response
 
             # Reject the proposed completion without rewriting its figures.
@@ -1137,11 +1143,11 @@ def _cp5_report_runtime_context(state, task, schema, inventory, draft=None, memo
                           and history[i].name == "runtime_context"), None)
             if start is None or any(
                 isinstance(message, ToolMessage) and message.name == "Section"
-                and message.status == "error" and message.artifact == blank_figure_error
+                and message.status == "error" and message.artifact == section_figure_error
                 for message in history[start + 1:]
             ):
                 raise ValueError(
-                    "Report figure reference is missing both ID and path. "
+                    "Report figure reference does not identify an assigned figure. "
                     "No further correction round is available for this section assignment."
                 )
 
@@ -1155,18 +1161,13 @@ def _cp5_report_runtime_context(state, task, schema, inventory, draft=None, memo
                     or assistant.tool_calls[0]["id"] != receipt.tool_call_id):
                 raise ValueError("Section figure correction requires one paired native response")
 
-            assigned = request.state.get("section")
-            instruction = (
-                "Copy the exact assigned figure IDs and paths from the section context."
-                if getattr(assigned, "expected_figures", None)
-                else "This section has no assigned figures. Submit expected_figures=[]."
-            )
             error = receipt.model_copy(update={
                 "status": "error",
-                "artifact": blank_figure_error,
+                "artifact": section_figure_error,
                 "content": (
-                    "Section rejected: an expected_figures entry has neither an ID nor a path. "
-                    + instruction + " Submit a corrected Section with no placeholder figure objects."
+                    "Section rejected: a figure ID or path does not match an assigned figure. "
+                    "Submit a corrected Section with expected_figures=[]. "
+                    "The report renderer attaches the assigned figures. Refer to them by title in prose."
                 ),
             })
             return replace_response(response, result=[assistant, error], structured_response=None)
@@ -1185,13 +1186,15 @@ def _cp5_report_runtime_context(state, task, schema, inventory, draft=None, memo
         text = replace(text, '    user_t = f"""Write the section titled:',
             '    section = _cp5_ground_report_figures(state, section)\n    user_t = f"""Write the section titled:')
         text = replace(text, '    _w13h_section_state = {', '''    rendered.append(HumanMessage(name="runtime_context", content=(
-        ("Copy the exact IDs and paths of the assigned figures into Section.expected_figures. "
-         if section.expected_figures else "This section has no assigned figures. Submit expected_figures=[]. ")
-        + "Do not submit blank figure objects or invent figures or paths. "
-          "Complete using the Section response tool.")))
+        "Submit expected_figures=[] in the Section response. The report renderer attaches "
+        "the assigned inventory entries. Refer to those figures by title in prose and do not "
+        "write local image links or invent figures. Complete using the Section response tool.")))
     _w13h_section_state = {''')
-        return replace(text, '    content = section_text.content\n',
-            '    section_text = _cp5_ground_report_figures(state, section_text)\n    content = section_text.content\n')
+        return replace(text, '    content = section_text.content\n', '''    from idd_tools import ground_report_figures
+    section_text = ground_report_figures(section.expected_figures, section_text)
+    section_text.expected_figures = [figure.model_copy(deep=True) for figure in section.expected_figures]
+    content = section_text.content
+''')
 
     def packager(text):
         start = text.index("    # Fix AL-2: focused report_packager task")
@@ -2563,6 +2566,79 @@ def _cp5_validated_figure_path(raw_path, state):
         cells[index]["execution_count"] = None
 
 
+def apply_cp5_budget_boundary_patch(cells):
+    """Keep executable model input out of the credentialed proof kernel."""
+    tools_source = join_source(cells[32]["source"])
+    blocked = {"python_repl_tool", "delete_rows", "search_web_for_context", "load_multiple_files"}
+    definitions = {
+        node.name: node for node in ast.parse(tools_source).body
+        if isinstance(node, ast.FunctionDef) and node.name in blocked
+    }
+    if definitions.keys() != blocked:
+        raise RequiredPatchError("CP5 budget tool definitions changed")
+    lines = tools_source.splitlines(keepends=True)
+    for node in sorted(definitions.values(), key=lambda node: node.lineno, reverse=True):
+        first_statement = node.body[1] if ast.get_docstring(node) is not None else node.body[0]
+        lines.insert(first_statement.lineno - 1, "    _cp5_refuse_dynamic_tool()\n")
+    cells[32]["source"] = (
+        """import sys as _cp5_sys
+
+_cp5_budget_policy = _cp5_sys.modules.get("idd_proof_budget")
+
+
+def _cp5_budget_boundary_active():
+    return _cp5_budget_policy is not None and _cp5_budget_policy.kernel_boundary_active()
+
+
+def _cp5_refuse_dynamic_tool():
+    if _cp5_budget_policy is not None:
+        _cp5_budget_policy.refuse_dynamic_tool()
+
+"""
+        + "".join(lines)
+        + """
+
+if _cp5_budget_boundary_active():
+    _cp5_unavailable_tools = {
+        "python_repl_tool", "delete_rows", "search_web_for_context", "load_multiple_files"
+    }
+    for _cp5_tool_group in (
+        analyst_tools, init_analyst_tools, data_cleaning_tools, file_writer_tools,
+        visualization_tools, report_generator_tools,
+    ):
+        _cp5_tool_group[:] = [
+            tool for tool in _cp5_tool_group if tool.name not in _cp5_unavailable_tools
+        ]
+"""
+    )
+    # The graph display is optional. Render the graph definition locally in
+    # strict mode, since draw_mermaid_png uses a remote renderer by default.
+    cells[63]["source"] = replace_required(
+        join_source(cells[63]["source"]),
+        "    display(Image(data_detective_graph.get_graph().draw_mermaid_png(max_retries=2, retry_delay=2.0)))",
+        "    if _cp5_budget_boundary_active():\n"
+        "        print(data_detective_graph.get_graph().draw_mermaid())\n"
+        "    else:\n"
+        "        display(Image(data_detective_graph.get_graph().draw_mermaid_png(max_retries=2, retry_delay=2.0)))",
+        patch_id="CP5 local graph display",
+    )
+    cells[57]["source"] = replace_required(
+        join_source(cells[57]["source"]),
+        "    vis_vars[\"visualization_task\"] = task\n",
+        "    if _cp5_budget_boundary_active():\n"
+        "        task += (\n"
+        "            '\\nStrict proof only provides the listed built-in plotting tools. '\n"
+        "            'Use those tools and report any required feature they cannot produce as a blocker.'\n"
+        "        )\n"
+        "    vis_vars[\"visualization_task\"] = task\n",
+        patch_id="CP5 strict visualization tool guidance",
+    )
+    for index in (32, 57, 63):
+        ast.parse(join_source(cells[index]["source"]))
+        cells[index]["outputs"] = []
+        cells[index]["execution_count"] = None
+
+
 def apply_cp5_repl_isolation_patch(cells):
     """Give each serialized REPL call a fresh, coherent Python namespace."""
     source = join_source(cells[32]["source"])
@@ -3841,6 +3917,39 @@ def apply_cp5_worker_inspection_scope_patch(cells):
     cells[57]["source"] = source
 
 
+def apply_cp5_openai_model_patch(cells):
+    """Migrate the cloud model roles while preserving their reasoning tiers."""
+    planner_source = replace_required(
+        join_source(cells[28]["source"]),
+        "openai:gpt-4.1-mini",
+        "openai:gpt-6-luna",
+        patch_id="CP5 planner model example",
+    )
+    cells[28]["source"] = (
+        planner_source.splitlines(keepends=True)
+        if isinstance(cells[28]["source"], list)
+        else planner_source
+    )
+    source = join_source(cells[41]["source"])
+    replacements = (
+        ('model="gpt-5-mini"', 'model="gpt-6.1-terra"', 11),
+        ('model="gpt-5-nano"', 'model="gpt-6-luna"', 14),
+        ("'effort': 'minimal'", "'effort': 'low'", 5),
+    )
+    for old, new, expected_count in replacements:
+        if source.count(old) != expected_count:
+            raise RequiredPatchError(
+                f"CP5 model migration: expected {expected_count} instances of {old}"
+            )
+        source = source.replace(old, new)
+    ast.parse(source)
+    cells[41]["source"] = (
+        source.splitlines(keepends=True) if isinstance(cells[41]["source"], list) else source
+    )
+    cells[41]["outputs"] = []
+    cells[41]["execution_count"] = None
+
+
 def apply_cp5_scenario_request_patch(cells):
     """Keep the actual scenario/custom request through runtime initialization."""
     source = join_source(cells[51]["source"])
@@ -4051,72 +4160,81 @@ def main():
     else:
         print("⚠️  Cell idx 7: expected _is_colab() pattern not found — skipping")
 
-    # --- W13Y-HTML-ROOT-IMAGES: rewrite image refs when promoting report HTML to run root ---
+    # Rewrite image destinations when copying reports to the run root.
     src7 = join_source(c7["source"])
-    W13Y_GUARD = "# W13Y-HTML-ROOT-IMAGES: rewrite promoted HTML image refs"
+    W13Y_GUARD = "# Rewrite promoted report image references"
     if W13Y_GUARD not in src7 and "def persist_to_drive(" in src7:
         old = (
             "    def _should_ignore(name: str) -> bool:\n"
             "        return name in ignore_names\n"
         )
-        new = (
-            "    def _should_ignore(name: str) -> bool:\n"
-            "        return name in ignore_names\n\n"
-            f"    {W13Y_GUARD}\n"
-            "    def _rewrite_promoted_html_image_refs(source_html: PathlibPath, target_html: PathlibPath) -> None:\n"
-            '        if source_html.suffix.lower() != ".html":\n'
-            "            return\n"
-            "        try:\n"
-            "            import re as _html_re\n"
-            "            import os as _html_os\n"
-            '            html_text = target_html.read_text(encoding="utf-8", errors="replace")\n'
-            "            img_src_pattern = _html_re.compile(r'(<img\\b[^>]*?\\bsrc\\s*=\\s*)([\"\\\\\\'])(.*?)(\\2)', _html_re.IGNORECASE)\n"
-            "            def _replace_src(match):\n"
-            "                prefix, quote, ref = match.group(1), match.group(2), match.group(3)\n"
-            '                ref_str = str(ref or "").strip()\n'
-            '                if not ref_str or ref_str.startswith(("data:", "http://", "https://", "#")):\n'
-            "                    return match.group(0)\n"
-            '                source_ref = (source_html.parent / PathlibPath(ref_str.replace("/", _html_os.sep))).resolve()\n'
-            "                if not source_ref.exists() or not _is_relative_to(source_ref, WORKING_DIRECTORY):\n"
-            "                    return match.group(0)\n"
-            "                promoted_ref = (dst_root / source_ref.relative_to(WORKING_DIRECTORY)).resolve()\n"
-            "                if not promoted_ref.exists():\n"
-            "                    return match.group(0)\n"
-            '                rel_ref = _html_os.path.relpath(promoted_ref, target_html.parent).replace(_html_os.sep, "/")\n'
-            '                return f"{prefix}{quote}{rel_ref}{quote}"\n'
-            "            rewritten = img_src_pattern.sub(_replace_src, html_text)\n"
-            "            if rewritten != html_text:\n"
-            '                target_html.write_text(rewritten, encoding="utf-8")\n'
-            "        except Exception as exc:\n"
-            '            print(f"Warning: could not rewrite promoted HTML image refs for {target_html}: {exc}")\n'
-        )
-        if old in src7:
-            src7 = src7.replace(old, new, 1)
-            old_copy = (
-                "    else:\n"
-                "        target = dst_root / src.name\n"
-                "        target.parent.mkdir(parents=True, exist_ok=True)\n"
-                "        shutil.copy2(src, target)\n"
-            )
-            new_copy = (
-                "    else:\n"
-                "        target = dst_root / src.name\n"
-                "        target.parent.mkdir(parents=True, exist_ok=True)\n"
-                "        shutil.copy2(src, target)\n"
-                "        _rewrite_promoted_html_image_refs(src, target)\n"
-            )
-            if old_copy in src7:
-                src7 = src7.replace(old_copy, new_copy, 1)
-                c7["source"] = src7
-                c7["outputs"] = []
-                c7["execution_count"] = None
-                print(
-                    "✅ Cell idx 7: W13Y-HTML-ROOT-IMAGES patched promoted report HTML links"
-                )
-            else:
-                print("⚠️  W13Y-HTML-ROOT-IMAGES copy anchor not found")
+        new = old + "\n    " + W13Y_GUARD + "\n" + r"""
+    def _rewrite_promoted_report_images(source, target):
+        suffix = source.suffix.lower()
+        if suffix not in {".html", ".md"}:
+            return
+        import os as _report_os
+        import re as _report_re
+
+        source_root = WORKING_DIRECTORY.resolve()
+
+        def _rewrite_ref(match):
+            ref = match.group("ref")
+            if not ref or ref.lower().startswith(("data:", "#", "//")) or "://" in ref:
+                return match.group(0)
+            try:
+                original = (source.parent / ref.replace("\\", "/")).resolve()
+            except (OSError, ValueError):
+                return match.group(0)
+            if not original.is_relative_to(source_root) or not original.is_file():
+                return match.group(0)
+            promoted = (dst_root / original.relative_to(source_root)).resolve()
+            if not promoted.is_relative_to(dst_root.resolve()) or not promoted.is_file():
+                return match.group(0)
+            relative = _report_os.path.relpath(promoted, target.parent).replace(_report_os.sep, "/")
+            start, end = (pos - match.start() for pos in match.span("ref"))
+            return match.group(0)[:start] + relative + match.group(0)[end:]
+
+        html_image = r"<img\b[^>]*?\bsrc\s*=\s*(?P<quote>[\x22\x27])(?P<ref>.*?)(?P=quote)"
+        with target.open("r", encoding="utf-8", newline="") as stream:
+            text = stream.read()
+        if suffix == ".html":
+            rewritten = _report_re.sub(html_image, _rewrite_ref, text, flags=_report_re.I)
         else:
-            print("⚠️  W13Y-HTML-ROOT-IMAGES helper anchor not found")
+            # The canonical renderer emits inline Markdown images. Preserve
+            # captions, optional titles, and literal image examples in code.
+            markdown_image = (
+                r"(?m)(?P<code>^[ ]{0,3}(?:(?P<backticks>\x60{3,})[^\x60\r\n]*|"
+                r"(?P<tildes>~{3,})[^\r\n]*)\r?\n"
+                r"[\s\S]*?(?:^[ ]{0,3}(?(backticks)(?P=backticks)\x60*|(?P=tildes)~*)[ \t]*\r?$|\Z)|"
+                r"(?P<ticks>\x60+)[^\r\n]*?(?P=ticks))|"
+                r"(?<!\\)!\[[^\]\r\n]*\]\((?P<ref>[^\s)]+)"
+                r"(?:[ \t]+(?P<title>[\x22\x27])[^\r\n]*?(?P=title))?\)"
+            )
+            rewritten = _report_re.sub(
+                markdown_image,
+                lambda match: match.group(0) if match.group("code") else _rewrite_ref(match),
+                text,
+            )
+        if rewritten != text:
+            with target.open("w", encoding="utf-8", newline="") as stream:
+                stream.write(rewritten)
+"""
+        src7 = replace_required(src7, old, new, patch_id=W13Y_GUARD)
+        copy_file = (
+            "    else:\n"
+            "        target = dst_root / src.name\n"
+            "        target.parent.mkdir(parents=True, exist_ok=True)\n"
+            "        shutil.copy2(src, target)\n"
+        )
+        c7["source"] = replace_required(
+            src7,
+            copy_file,
+            copy_file + "        _rewrite_promoted_report_images(src, target)\n",
+            patch_id=W13Y_GUARD,
+        )
+        c7["outputs"] = []
+        c7["execution_count"] = None
 
     # --- Patch cell idx 7 (also): fix bool_or reducer to handle None initial values ---
     # operator.or_(None, True) raises TypeError — so data_cleaning_complete stays None
@@ -19088,10 +19206,12 @@ def main():
     apply_cp5_viz_native_correction_patch(cells)
     apply_cp5_worker_png_inspection_patch(cells)
     apply_cp5_worker_inspection_scope_patch(cells)
+    apply_cp5_openai_model_patch(cells)
     apply_cp5_scenario_request_patch(cells)
     apply_cp5_file_writer_content_patch(cells)
     apply_cp5_evaluator_image_context_patch(cells)
     apply_cp5_revision_retention_patch(cells)
+    apply_cp5_budget_boundary_patch(cells)
 
     # Assert invariant cell count before saving
     if len(cells) != 99:
