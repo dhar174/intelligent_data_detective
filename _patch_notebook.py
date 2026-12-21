@@ -3298,6 +3298,23 @@ def apply_cp5_visualization_assignment_patch(cells):
                 tool for tool in request.tools if tool.name not in paused_tools
             ]
             request = request.override(messages=revised, tools=actions)
+
+        def provider_blocked(reply):
+            metadata = reply.response_metadata
+            if (reply.additional_kwargs.get("refusal")
+                    or metadata.get("status") not in (None, "completed")
+                    or metadata.get("incomplete_details")
+                    or metadata.get("finish_reason") in ("length", "content_filter")):
+                return True
+            return isinstance(reply.content, list) and any(
+                isinstance(block, dict) and (
+                    block.get("type") == "refusal"
+                    or (block.get("type") == "function_call"
+                        and block.get("status") not in (None, "completed"))
+                )
+                for block in reply.content
+            )
+
         response = handler(request)
         omitted_reply = None
         # A tool-free reply can end create_agent without its ToolStrategy result.
@@ -3307,24 +3324,27 @@ def apply_cp5_visualization_assignment_patch(cells):
                 and response.structured_response is None and len(response.result) == 1):
             reply = response.result[0]
             if (isinstance(reply, AIMessage) and not reply.tool_calls and not reply.invalid_tool_calls
-                    and not reply.additional_kwargs.get("refusal")
-                    and reply.response_metadata.get("status") not in ("incomplete", "failed", "cancelled")
-                    and not (isinstance(reply.content, list) and any(
-                        isinstance(block, dict) and block.get("type") == "refusal"
-                        for block in reply.content))):
+                    and not provider_blocked(reply)):
                 terminal_path, spec = verified_assignment(preview_digest)
                 if terminal_path is not None:
                     omitted_reply = reply
                     terminal_digest = preview_digest
-                    decision = HumanMessage(content=(
+                    decision = HumanMessage(name="visualization_completion", content=(
                         "Your reply did not call VisualizationResults. Submit exactly one native "
                         f"VisualizationResults for assigned ID {spec['viz_id']} and verified PNG {terminal_path}. "
                         "If the figure does not meet the assignment, return unfinished with the blocker. "
                         "The saved file alone does not establish completion."
                     ))
-                    response = handler(request.override(messages=[*request.messages, decision], tools=[]))
+                    response = handler(request.override(
+                        messages=[*request.messages, omitted_reply, decision], tools=[]
+                    ))
+        # A parseable tool call can still be part of a refused or truncated response.
+        assistant = next(iter(response.result), None)
+        if ((preview_digest or terminal_path is not None)
+                and isinstance(assistant, AIMessage) and assistant.tool_calls
+                and provider_blocked(assistant)):
+            raise ValueError("Visualization worker received a refused or incomplete tool response.")
         if terminal_path is not None:
-            assistant = next(iter(response.result), None)
             result = response.structured_response
             if (not isinstance(result, VisualizationResults)
                     or not isinstance(assistant, AIMessage) or assistant.invalid_tool_calls
@@ -3345,8 +3365,10 @@ def apply_cp5_visualization_assignment_patch(cells):
             ):
                 raise ValueError("Final VisualizationResults must identify the verified assigned PNG.")
             if omitted_reply is not None:
-                # Keep the original model turn and its usage in the native checkpoint.
-                response = _viz_replace_response(response, result=[omitted_reply, *response.result])
+                # Preserve the original turn, its usage and the correction in request order.
+                response = _viz_replace_response(
+                    response, result=[omitted_reply, decision, *response.result]
+                )
         return response
 
     tool_descriptions = "\\n".join(''', patch_id="visualization bounded Python error progress")

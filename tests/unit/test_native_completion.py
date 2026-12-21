@@ -1313,6 +1313,7 @@ def test_assigned_worker_inspects_its_real_png_without_sibling_inventory(
     [
         "empty",
         "prose",
+        "blocker",
         "normal",
         "no-preview",
         "missing",
@@ -1327,6 +1328,17 @@ def test_assigned_worker_inspects_its_real_png_without_sibling_inventory(
         "refusal",
         "refusal-block",
         "incomplete",
+        "length",
+        "content_filter",
+        "normal-incomplete",
+        "final-incomplete-call",
+        "final-incomplete",
+        "final-failed",
+        "final-cancelled",
+        "final-refusal",
+        "final-refusal-block",
+        "final-length",
+        "final-content_filter",
         "native-error",
     ],
 )
@@ -1345,7 +1357,11 @@ def test_viz_missing_completion_after_owned_preview(tmp_path, monkeypatch, case)
                 y="net",
                 columns=["gross", "net"],
                 title="Gross vs net",
-                viz_instructions="Plot gross against net.",
+                viz_instructions=(
+                    "Plot gross against net with a trendline."
+                    if case == "blocker"
+                    else "Plot gross against net."
+                ),
                 description="Gross vs net",
             )
         )
@@ -1381,7 +1397,7 @@ def test_viz_missing_completion_after_owned_preview(tmp_path, monkeypatch, case)
                         "include_preview": case != "no-preview",
                     },
                 }
-            elif stage == 2 and case != "normal":
+            elif stage == 2 and case not in ("normal", "normal-incomplete"):
                 preview = messages[-1]
                 assert isinstance(preview, ToolMessage) and preview.status == "success"
                 if case != "no-preview":
@@ -1393,28 +1409,14 @@ def test_viz_missing_completion_after_owned_preview(tmp_path, monkeypatch, case)
                     path.unlink()
                 if case == "changed-before":
                     Image.new("RGB", (16, 16), "blue").save(path)
-                if case in ("invalid-call", "refusal", "refusal-block", "incomplete"):
-                    self._requests.append(messages)
-                    rejected = AIMessage(content="")
-                    if case == "invalid-call":
-                        rejected.invalid_tool_calls = [
-                            dict(
-                                name="VisualizationResults",
-                                args="{",
-                                id="bad",
-                                error="invalid",
-                            )
-                        ]
-                    elif case == "refusal-block":
-                        rejected.content = [{"type": "refusal", "refusal": "Refused"}]
-                    elif case == "incomplete":
-                        rejected.response_metadata["status"] = "incomplete"
-                    else:
-                        rejected.additional_kwargs["refusal"] = "Refused"
-                    return ChatResult(generations=[ChatGeneration(message=rejected)])
-                call = {"content": "Saved the chart." if case == "prose" else ""}
+                call = {
+                    "content": {
+                        "prose": "Saved the chart.",
+                        "blocker": "The required trendline is missing.",
+                    }.get(case, "")
+                }
             else:
-                assert stage == (2 if case == "normal" else 3)
+                assert stage == (2 if case in ("normal", "normal-incomplete") else 3)
                 if stage == 3:
                     assert {t.name for t in self._bindings[-1]} == {
                         "VisualizationResults"
@@ -1443,7 +1445,11 @@ def test_viz_missing_completion_after_owned_preview(tmp_path, monkeypatch, case)
                 payload = idd_state.VisualizationResults(
                     **FLAGS, visualizations=[item]
                 ).model_dump()
-                if case == "unfinished":
+                if case == "unfinished" or (
+                    case == "blocker"
+                    and isinstance(messages[-2], AIMessage)
+                    and "trendline is missing" in messages[-2].content
+                ):
                     payload.update(finished_this_task=False, visualizations=[])
                 call = {
                     "name": "VisualizationResults",
@@ -1452,7 +1458,28 @@ def test_viz_missing_completion_after_owned_preview(tmp_path, monkeypatch, case)
                 if case == "second-empty":
                     call = {"content": ""}
             self.scripted_responses.append(call)
-            return super()._generate(messages, **kwargs)
+            result = super()._generate(messages, **kwargs)
+            if stage == (3 if case.startswith("final-") else 2):
+                # Even a well-formed native call cannot override provider failure.
+                reply = result.generations[0].message
+                marker = case.removeprefix("final-").removeprefix("normal-")
+                if marker == "invalid-call":
+                    reply.invalid_tool_calls = [
+                        dict(
+                            name="VisualizationResults", args="{", id="bad", error="invalid"
+                        )
+                    ]
+                elif marker == "incomplete-call":
+                    reply.content = [{"type": "function_call", "status": "incomplete"}]
+                elif marker == "refusal-block":
+                    reply.content = [{"type": "refusal", "refusal": "Refused"}]
+                elif marker == "refusal":
+                    reply.additional_kwargs["refusal"] = "Refused"
+                elif marker in ("incomplete", "failed", "cancelled"):
+                    reply.response_metadata["status"] = marker
+                elif marker in ("length", "content_filter"):
+                    reply.response_metadata["finish_reason"] = marker
+            return result
 
     model = ScatterModel(response_name="VisualizationResults", payload={})
     ns["visualization_orchestrator_llm"] = model
@@ -1477,7 +1504,10 @@ def test_viz_missing_completion_after_owned_preview(tmp_path, monkeypatch, case)
             == spec.viz_id
         )
         if case != "normal":
-            previous, final, receipt = saved["messages"][-3:]
+            previous, decision, final, receipt = saved["messages"][-4:]
+            assert isinstance(decision, HumanMessage)
+            assert decision.name == "visualization_completion"
+            assert model._requests[-1][-2:] == [previous, decision]
             assert isinstance(previous, AIMessage) and not previous.tool_calls
             assert previous.content == ("Saved the chart." if case == "prose" else "")
             assert final.tool_calls[0]["id"] == receipt.tool_call_id
@@ -1487,15 +1517,19 @@ def test_viz_missing_completion_after_owned_preview(tmp_path, monkeypatch, case)
             "no-preview",
             "missing",
             "changed-before",
+            "normal-incomplete",
             "invalid-call",
             "refusal",
             "refusal-block",
             "incomplete",
+            "length",
+            "content_filter",
         )
         error = RuntimeError if case == "native-error" else ValueError
         expected = {
             "native-error": "controlled native failure",
             "unfinished": "did not complete its required figures",
+            "blocker": "did not complete its required figures",
             "second-empty": "one native VisualizationResults",
             "malformed": "one native VisualizationResults",
         }.get(
@@ -1506,6 +1540,8 @@ def test_viz_missing_completion_after_owned_preview(tmp_path, monkeypatch, case)
                 else "must identify the verified assigned PNG"
             ),
         )
+        if case == "normal-incomplete" or case.startswith("final-"):
+            expected = "refused or incomplete"
         with pytest.raises(error, match=expected):
             ns["viz_worker"](state)
         assert len(model._bindings) == (3 if no_retry else 4)
