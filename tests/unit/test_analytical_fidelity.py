@@ -2,7 +2,7 @@
 
 import json
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -130,11 +130,58 @@ class RankingFidelityTests(unittest.TestCase):
         ])
 
     def test_claim_in_html_comment_does_not_supply_report_coverage(self):
-        self.write_outputs(lines=("<!--", AVAILABLE_LINE, "-->", COMPLETE_LINE))
+        self.write_outputs(lines=("Report introduction <!--", AVAILABLE_LINE, "-->", COMPLETE_LINE))
         result = self.result()
         self.assertEqual(result["required_coverage"]["missing"], [
             {"policy": "available_case", "source": "report"},
         ])
+
+    def test_inline_code_spelling_a_comment_does_not_hide_later_claims(self):
+        self.write_outputs(lines=("The `<!--` token opens an HTML comment.", AVAILABLE_LINE, COMPLETE_LINE))
+        self.assertEqual(self.result()["status"], "PASS")
+
+    def test_nested_raw_html_examples_do_not_supply_report_coverage(self):
+        self.write_outputs(lines=(
+            "<div",
+            " hidden>",
+            "<div><pre>",
+            AVAILABLE_LINE,
+            "</pre></div>",
+            COMPLETE_LINE,
+            "</div>",
+            AVAILABLE_LINE,
+        ))
+        result = self.result()
+        self.assertEqual(result["required_coverage"]["missing"], [
+            {"policy": "complete_case", "source": "report"},
+        ])
+        self.assertEqual(
+            result["cases"]["available_case"]["report_vs_reference"]["status"],
+            "PASS",
+        )
+
+    def test_backtick_in_fence_info_does_not_hide_a_visible_claim(self):
+        self.write_outputs(lines=('```invalid`info', AVAILABLE_LINE, COMPLETE_LINE))
+        self.assertEqual(self.result()["status"], "PASS")
+
+    def test_duplicate_summary_key_is_invalid_saved_json(self):
+        self.findings.write_text(
+            '{"analysis_insights":{"summary":"Omitted.", "summary":'
+            + json.dumps(AVAILABLE_LINE + "\n" + COMPLETE_LINE) + "}}",
+            encoding="utf-8",
+        )
+        stderr = StringIO()
+        with redirect_stderr(stderr), self.assertRaises(SystemExit) as result:
+            main([str(FIXTURE), str(self.findings), str(self.report)])
+        self.assertEqual(result.exception.code, 2)
+        self.assertIn("duplicate JSON key 'summary'", stderr.getvalue())
+
+    def test_unterminated_csv_field_fails_instead_of_supplying_reference_data(self):
+        malformed = self.findings.with_suffix(".csv")
+        malformed.write_text('B,C\n1,"1', encoding="utf-8")
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit) as result:
+            main([str(malformed), str(self.findings), str(self.report)])
+        self.assertEqual(result.exception.code, 2)
 
     def test_duplicate_policy_is_ambiguous_input(self):
         self.write_outputs(lines=(AVAILABLE_LINE, AVAILABLE_LINE, COMPLETE_LINE))

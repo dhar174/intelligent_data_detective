@@ -55,12 +55,17 @@ def test_score_saved_idd_findings_and_rendered_markdown(tmp_path, monkeypatch, w
     claims_text = "\n".join((AVAILABLE_LINE, COMPLETE_LINE))
     analyst = load_analyst(tmp_path)
     df_id = "ranking-reversal"
+    paired_id = "ranking-reversal-complete-cases"
     frame = pd.read_csv(FIXTURE)
-    assert analyst["analyst_registry"].register_dataframe(frame, df_id) == df_id
+    registry = analyst["analyst_registry"]
+    assert registry.register_dataframe(frame, df_id) == df_id
+    paired = frame.dropna(subset=["B", "C"])
+    assert registry.register_dataframe(paired, paired_id) == paired_id
+    df_ids = [df_id, paired_id]
     state = analyst_state(tmp_path, supervisor_instruction=request)
     state.update(
         user_prompt=request,
-        available_df_ids=[df_id],
+        available_df_ids=df_ids,
         messages=[HumanMessage(content=request)],
     )
     payload = AnalysisInsights(
@@ -78,26 +83,32 @@ def test_score_saved_idd_findings_and_rendered_markdown(tmp_path, monkeypatch, w
             {
                 "name": "query_dataframe",
                 "args": {
-                    "df_id": df_id,
+                    "df_id": cohort,
                     "params": {"columns": ["B", "C"], "operation": operation},
                 },
             }
+            for cohort in df_ids
             for operation in ("sum", "count")
         ],
     )
     analyst["analyst_llm"] = model
-    analyst["analyst_agent"] = analyst["create_analyst_agent"](initial_description(), [df_id])
+    analyst["analyst_agent"] = analyst["create_analyst_agent"](initial_description(), df_ids)
     update = analyst["analyst_node"](state)
     findings = update["analysis_insights"]
     assert isinstance(findings, AnalysisInsights)
     assert update["analyst_complete"]
-    assert model._emitted == ["query_dataframe", "query_dataframe", "AnalysisInsights"]
+    assert model._emitted == ["query_dataframe"] * 4 + ["AnalysisInsights"]
     query_results = [
         json.loads(message.content.split("\n", 1)[1])["result"]
         for message in model._requests[-1]
         if isinstance(message, ToolMessage) and message.name == "query_dataframe"
     ]
-    assert query_results == [{"B": 31, "C": 30}, {"B": 53, "C": 50}]
+    assert query_results == [
+        {"B": 31, "C": 30},
+        {"B": 53, "C": 50},
+        {"B": 31, "C": 30},
+        {"B": 50, "C": 50},
+    ]
 
     outline = SectionOutline(
         **FLAGS,

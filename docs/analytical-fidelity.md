@@ -16,7 +16,7 @@ The frozen [synthetic CSV](../tests/fixtures/analytical_fidelity/ranking_reversa
 
 ## Run the evaluator
 
-Ask IDD to compute both policies and use one top-level bullet per policy in both `AnalysisInsights.summary` and the final report. Use the template below in the request and let the analyst fill in the counts and ranking. Code examples and HTML comments do not count as report coverage.
+Ask IDD to compute both policies and use one top-level bullet per policy in both `AnalysisInsights.summary` and the final report. Use the template below in the request and let the analyst fill in the counts and ranking. Only plain top-level Markdown bullets count toward coverage. Fenced examples, HTML comments, and claims inside raw HTML blocks are excluded.
 
 ```markdown
 - Ranking claim | <available_case or complete_case> | B=<successes>/<observed> | C=<successes>/<observed> | <B>C, C>B, or B=C>
@@ -38,16 +38,16 @@ python -B tools/analytical_fidelity.py tests/fixtures/analytical_fidelity/rankin
 python -B -m unittest discover -s tests/unit -p test_analytical_fidelity.py -v
 ```
 
-The JSON result includes the reference, both observations, and the three comparisons for each policy. A missing claim makes the affected comparison `NOT_EVALUATED` and fails required coverage. Exit code `0` means all comparisons and coverage passed. Exit code `1` indicates a wrong or missing claim. Exit code `2` indicates unreadable, malformed, or duplicate input.
+The JSON result includes the reference, both observations, and the three comparisons for each policy. A missing claim makes the affected comparison `NOT_EVALUATED` and fails required coverage. Exit code `0` means all comparisons and coverage passed. Exit code `1` indicates a wrong or missing claim. Exit code `2` indicates unreadable or malformed input, a duplicate policy, or a duplicate JSON key.
 
 ## Offline IDD replay
 
-With the repository's test dependencies already installed, run the focused integration test and give pytest a fresh temporary directory if you want to preserve the generated files.
+With the repository's test dependencies and LangMem's `orjson` import available, run the focused tests. Give pytest a fresh temporary directory if you want to preserve the generated files.
 
 ```text
-python -B -m pytest -q --basetemp <fresh-replay-directory> tests/integration/test_analytical_fidelity_replay.py
+python -B -m pytest -q --basetemp REPLAY_DIRECTORY tests/unit/test_analytical_fidelity.py tests/integration/test_analytical_fidelity_replay.py
 ```
 
-The replay registers the frozen CSV and executes the generated analyst and native `query_dataframe` tool, canonical section dispatch, generated section worker, and canonical report renderer. The model responses are scripted and network connections are denied. Three fixture images satisfy the renderer's existing figure requirement. The two runs each save `findings/analysis_insights.json` and `reports/final_report.md` beneath their test directory. The faithful replay should pass. The other run deliberately supplies a wrong complete-case denominator in the section response, which the scorer must reject after rendering.
+The replay registers the frozen CSV and a complete-case subset prepared by the harness. The generated analyst receives counts for both cohorts from the native `query_dataframe` tool. The replay exercises canonical section dispatch, the generated section worker, and the canonical report renderer. The model responses are scripted and network connections are denied. Three fixture images satisfy the renderer's existing figure requirement. The two runs each save `findings/analysis_insights.json` and `reports/final_report.md` beneath their test directory. The faithful replay should pass. The other run deliberately supplies a wrong complete-case denominator in the section response, which the scorer must reject after rendering.
 
 This replay verifies the saved-artifact handoff using a controlled model boundary. Free-form prose, HTML and PDF fidelity, charts, correlations, and causal claims remain outside the ranking case. The CP5 functional and artifact validators continue to govern delivery qualification.

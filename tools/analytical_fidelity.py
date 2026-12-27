@@ -7,6 +7,7 @@ import io
 import json
 import re
 from fractions import Fraction
+from html.parser import HTMLParser
 from pathlib import Path
 
 
@@ -21,11 +22,17 @@ REPORT_CLAIM = re.compile(
     r"B=([0-9]+)/([0-9]+) \| C=([0-9]+)/([0-9]+) \| (B>C|C>B|B=C)"
 )
 FENCE = re.compile(r"^ {0,3}(~{3,}|`{3,})(.*)$")
+HTML_BLOCK = re.compile(r"^ {0,3}<[a-zA-Z][\w-]*(?=[ \t/>]|$)")
+INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
+COMMENT_MARKER = re.compile(r"<!--|-->")
+VOID_HTML_TAGS = frozenset(
+    "area base br col embed hr img input link meta param source track wbr".split()
+)
 
 
 def _reference(fixture):
     data = fixture.read_bytes().replace(b"\r\n", b"\n")
-    reader = csv.DictReader(io.StringIO(data.decode("utf-8"), newline=""))
+    reader = csv.DictReader(io.StringIO(data.decode("utf-8"), newline=""), strict=True)
     if reader.fieldnames != list(GROUPS):
         raise ValueError("fixture must have exactly the B,C header")
     rows = list(reader)
@@ -89,10 +96,32 @@ def _index_claims(claims, source):
     return indexed
 
 
+class _RawHTMLBlock(HTMLParser):
+    """Track raw markup around lines that cannot be top-level Markdown bullets."""
+
+    def __init__(self):
+        super().__init__()
+        self.open_tags = []
+
+    @property
+    def active(self):
+        return bool(self.open_tags or self.rawdata)
+
+    def handle_starttag(self, tag, attrs):
+        if tag not in VOID_HTML_TAGS:
+            self.open_tags.append(tag)
+
+    def handle_endtag(self, tag):
+        if tag in self.open_tags:
+            depth = self.open_tags[::-1].index(tag) + 1
+            del self.open_tags[-depth:]
+
+
 def _claims_from_markdown(markdown, source):
     claims = []
     fence = None
     in_comment = False
+    raw_html = _RawHTMLBlock()
     for number, line in enumerate(markdown.splitlines(), start=1):
         boundary = FENCE.match(line)
         if fence:
@@ -105,11 +134,21 @@ def _claims_from_markdown(markdown, source):
                 ):
                     fence = None
             continue
-        if in_comment or line.lstrip().startswith("<!--"):
-            in_comment = "-->" not in line
+        if raw_html.active or (not in_comment and HTML_BLOCK.match(line)):
+            raw_html.feed(line + "\n")
             continue
-        if boundary:
-            fence = boundary[1]
+        if boundary and not in_comment:
+            delimiter, info = boundary.groups()
+            if delimiter[0] == "~" or "`" not in info:
+                fence = delimiter
+                continue
+        hidden_line = in_comment
+        for marker in COMMENT_MARKER.findall(INLINE_CODE.sub("", line)):
+            if in_comment and marker == "-->":
+                in_comment = False
+            elif not in_comment and marker == "<!--":
+                hidden_line = in_comment = True
+        if hidden_line:
             continue
         if not line.startswith(MARKER):
             continue
@@ -120,6 +159,15 @@ def _claims_from_markdown(markdown, source):
         claim = dict(zip(COUNT_FIELDS, map(int, counts)))
         claims.append({"policy": policy, **claim, "ranking": ranking})
     return claims
+
+
+def _unique_json_object(pairs):
+    fields = {}
+    for name, value in pairs:
+        if name in fields:
+            raise ValueError(f"findings contain duplicate JSON key {name!r}")
+        fields[name] = value
+    return fields
 
 
 def _findings_claims(payload):
@@ -150,7 +198,10 @@ def evaluate(fixture: Path, findings: Path, report: Path) -> dict:
     reference, digests = _reference(fixture)
     findings_data = findings.read_bytes()
     report_data = report.read_bytes()
-    claims = _findings_claims(json.loads(findings_data.decode("utf-8-sig")))
+    payload = json.loads(
+        findings_data.decode("utf-8-sig"), object_pairs_hook=_unique_json_object
+    )
+    claims = _findings_claims(payload)
     structured = _index_claims(claims, "structured")
     rendered = _index_claims(
         _claims_from_markdown(report_data.decode("utf-8-sig"), "report"), "report"
@@ -199,7 +250,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     try:
         result = evaluate(args.fixture, args.findings, args.report)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, csv.Error) as exc:
         parser.exit(2, f"error: {exc}\n")
     print(json.dumps(result, indent=2))
     return 0 if result["status"] == "PASS" else 1
