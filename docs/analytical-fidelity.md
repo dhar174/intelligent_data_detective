@@ -16,25 +16,38 @@ The frozen [synthetic CSV](../tests/fixtures/analytical_fidelity/ranking_reversa
 
 ## Run the evaluator
 
-Supply a JSON array of explicit claims from the structured findings and the final Markdown containing the corresponding top-level bullets. Use the emitted claims as inputs when evaluating a run. The examples below can be copied into `findings.json` and `final_report.md` to exercise the evaluator.
-
-```json
-[
-  {"policy":"available_case","b_numerator":31,"b_denominator":53,"c_numerator":30,"c_denominator":50,"ranking":"C>B"},
-  {"policy":"complete_case","b_numerator":31,"b_denominator":50,"c_numerator":30,"c_denominator":50,"ranking":"B>C"}
-]
-```
+Ask IDD to compute both policies and use one top-level bullet per policy in both `AnalysisInsights.summary` and the final report. Use the template below in the request and let the analyst fill in the counts and ranking. Code examples and HTML comments do not count as report coverage.
 
 ```markdown
-- Ranking claim | available_case | B=31/53 | C=30/50 | C>B
-- Ranking claim | complete_case | B=31/50 | C=30/50 | B>C
+- Ranking claim | <available_case or complete_case> | B=<successes>/<observed> | C=<successes>/<observed> | <B>C, C>B, or B=C>
+```
+
+Use the saved JSON serialization of the run's `AnalysisInsights` object and the Markdown at `ReportResults.markdown_report_path` from the same run. The scorer also accepts a saved state JSON object containing `analysis_insights`, or the explicit JSON claim array used by the original benchmark. It reads saved files without importing IDD or contacting a provider. It includes the two input file hashes in the result for audit and replay.
+
+For a local benchmark run whose final state and runtime configuration are already available, save the findings from the native model object as follows.
+
+```python
+from idd_tools import _resolve_artifact_path
+
+findings = _resolve_artifact_path("analysis_insights.json", config=run_config, subdir="findings")
+findings.write_text(final_state["analysis_insights"].model_dump_json(indent=2), encoding="utf-8")
 ```
 
 ```text
-python -B tools/analytical_fidelity.py tests/fixtures/analytical_fidelity/ranking_reversal.csv findings.json final_report.md
+python -B tools/analytical_fidelity.py tests/fixtures/analytical_fidelity/ranking_reversal.csv analysis_insights.json final_report.md
 python -B -m unittest discover -s tests/unit -p test_analytical_fidelity.py -v
 ```
 
 The JSON result includes the reference, both observations, and the three comparisons for each policy. A missing claim makes the affected comparison `NOT_EVALUATED` and fails required coverage. Exit code `0` means all comparisons and coverage passed. Exit code `1` indicates a wrong or missing claim. Exit code `2` indicates unreadable, malformed, or duplicate input.
 
-The mutation tests use synthetic structured findings and reports. Connecting the benchmark to actual IDD outputs is follow-up work. This case evaluates explicit ranking claims in Markdown. Free-form prose, HTML and PDF, chart fidelity, correlations, and causal claims remain outside this case. The CP5 functional and artifact validators continue to govern delivery qualification.
+## Offline IDD replay
+
+With the repository's test dependencies already installed, run the focused integration test and give pytest a fresh temporary directory if you want to preserve the generated files.
+
+```text
+python -B -m pytest -q --basetemp <fresh-replay-directory> tests/integration/test_analytical_fidelity_replay.py
+```
+
+The replay registers the frozen CSV and executes the generated analyst and native `query_dataframe` tool, canonical section dispatch, generated section worker, and canonical report renderer. The model responses are scripted and network connections are denied. Three fixture images satisfy the renderer's existing figure requirement. The two runs each save `findings/analysis_insights.json` and `reports/final_report.md` beneath their test directory. The faithful replay should pass. The other run deliberately supplies a wrong complete-case denominator in the section response, which the scorer must reject after rendering.
+
+This replay verifies the saved-artifact handoff using a controlled model boundary. Free-form prose, HTML and PDF fidelity, charts, correlations, and causal claims remain outside the ranking case. The CP5 functional and artifact validators continue to govern delivery qualification.

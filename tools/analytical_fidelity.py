@@ -89,10 +89,11 @@ def _index_claims(claims, source):
     return indexed
 
 
-def _report_claims(report):
+def _claims_from_markdown(markdown, source):
     claims = []
     fence = None
-    for number, line in enumerate(report.splitlines(), start=1):
+    in_comment = False
+    for number, line in enumerate(markdown.splitlines(), start=1):
         boundary = FENCE.match(line)
         if fence:
             if boundary:
@@ -104,6 +105,9 @@ def _report_claims(report):
                 ):
                     fence = None
             continue
+        if in_comment or line.lstrip().startswith("<!--"):
+            in_comment = "-->" not in line
+            continue
         if boundary:
             fence = boundary[1]
             continue
@@ -111,11 +115,23 @@ def _report_claims(report):
             continue
         match = REPORT_CLAIM.fullmatch(line.rstrip())
         if match is None:
-            raise ValueError(f"report line {number} contains a malformed ranking claim")
+            raise ValueError(f"{source} line {number} contains a malformed ranking claim")
         policy, *counts, ranking = match.groups()
         claim = dict(zip(COUNT_FIELDS, map(int, counts)))
         claims.append({"policy": policy, **claim, "ranking": ranking})
     return claims
+
+
+def _findings_claims(payload):
+    if isinstance(payload, list):
+        return payload
+    if isinstance(payload, dict) and "analysis_insights" in payload:
+        payload = payload["analysis_insights"]
+        if payload is None:
+            return []
+    if not isinstance(payload, dict) or not isinstance(payload.get("summary"), str):
+        raise ValueError("findings must contain an AnalysisInsights summary or a claim list")
+    return _claims_from_markdown(payload["summary"], "AnalysisInsights.summary")
 
 
 def _compare(expected, observed):
@@ -132,9 +148,13 @@ def _compare(expected, observed):
 def evaluate(fixture: Path, findings: Path, report: Path) -> dict:
     """Read explicit policy claims from structured JSON and the final Markdown."""
     reference, digests = _reference(fixture)
-    claim_data = json.loads(findings.read_text(encoding="utf-8"))
-    structured = _index_claims(claim_data, "structured")
-    rendered = _index_claims(_report_claims(report.read_text(encoding="utf-8")), "report")
+    findings_data = findings.read_bytes()
+    report_data = report.read_bytes()
+    claims = _findings_claims(json.loads(findings_data.decode("utf-8-sig")))
+    structured = _index_claims(claims, "structured")
+    rendered = _index_claims(
+        _claims_from_markdown(report_data.decode("utf-8-sig"), "report"), "report"
+    )
 
     cases = {}
     missing = []
@@ -161,6 +181,8 @@ def evaluate(fixture: Path, findings: Path, report: Path) -> dict:
     )
     return {
         **digests,
+        "findings_sha256": hashlib.sha256(findings_data).hexdigest(),
+        "report_sha256": hashlib.sha256(report_data).hexdigest(),
         "status": "FAIL" if failed or missing else "PASS",
         "required_coverage": {"status": "FAIL" if missing else "PASS", "missing": missing},
         "cases": cases,
@@ -170,7 +192,9 @@ def evaluate(fixture: Path, findings: Path, report: Path) -> dict:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixture", type=Path, help="Raw B,C CSV")
-    parser.add_argument("findings", type=Path, help="Structured ranking claims as JSON")
+    parser.add_argument(
+        "findings", type=Path, help="Saved AnalysisInsights, state export, or claims JSON"
+    )
     parser.add_argument("report", type=Path, help="Final Markdown with visible ranking claims")
     args = parser.parse_args(argv)
     try:

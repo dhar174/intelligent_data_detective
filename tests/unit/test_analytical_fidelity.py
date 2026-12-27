@@ -108,6 +108,34 @@ class RankingFidelityTests(unittest.TestCase):
         self.assertEqual(cases["available_case"]["report_vs_reference"]["status"], "NOT_EVALUATED")
         self.assertEqual(cases["complete_case"]["report_vs_reference"]["status"], "PASS")
 
+    def test_saved_state_reads_ranking_claims_only_from_analysis_summary(self):
+        saved_state = {
+            "analysis_insights": {
+                "summary": AVAILABLE_LINE,
+                "recommended_next_steps": [COMPLETE_LINE],
+            }
+        }
+        self.findings.write_text(json.dumps(saved_state), encoding="utf-8")
+        cases = self.result()["cases"]
+        self.assertEqual(cases["available_case"]["structured_vs_reference"]["status"], "PASS")
+        self.assertEqual(cases["complete_case"]["structured_vs_reference"]["status"], "NOT_EVALUATED")
+
+    def test_saved_state_without_analyst_output_fails_required_coverage(self):
+        self.findings.write_text('{"analysis_insights": null}', encoding="utf-8")
+        result = self.result()
+        self.assertEqual(result["status"], "FAIL")
+        self.assertEqual(result["required_coverage"]["missing"], [
+            {"policy": "available_case", "source": "structured"},
+            {"policy": "complete_case", "source": "structured"},
+        ])
+
+    def test_claim_in_html_comment_does_not_supply_report_coverage(self):
+        self.write_outputs(lines=("<!--", AVAILABLE_LINE, "-->", COMPLETE_LINE))
+        result = self.result()
+        self.assertEqual(result["required_coverage"]["missing"], [
+            {"policy": "available_case", "source": "report"},
+        ])
+
     def test_duplicate_policy_is_ambiguous_input(self):
         self.write_outputs(lines=(AVAILABLE_LINE, AVAILABLE_LINE, COMPLETE_LINE))
         with self.assertRaisesRegex(ValueError, "report repeats available_case"):
