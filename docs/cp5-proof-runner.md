@@ -130,6 +130,10 @@ and visualization use the remaining structured tools. Report an unmet plot
 requirement as a blocker if the built-in plots cannot produce it. The optional
 graph preview prints Mermaid source locally in strict mode.
 
+The controller warms the attempt-local Matplotlib font cache using the pinned
+interpreter in a separate credential-free process before launching the kernel.
+This keeps Linux font discovery outside notebook execution.
+
 The kernel attests a Python audit hook before the first production cell. It
 blocks child process execution and refuses Python internet-socket creation and
 connection outside the reserved transport. DNS resolution is restricted to the fixed

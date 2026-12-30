@@ -334,6 +334,29 @@ def child_environment(workspace, scenario, credential_source, environ):
     return env
 
 
+def prepare_plot_font_cache(workspace, scenario, expected_python):
+    """Populate the attempt's font cache in a credential-free setup process."""
+    env = child_environment(workspace, scenario, "none", os.environ)
+    # On a cold Linux cache Matplotlib can run fontconfig during its import.
+    # Finish that lookup before Jupyter starts so notebook code stays behind
+    # the same process boundary on every platform.
+    try:
+        subprocess.run(
+            [str(expected_python), "-I", "-B", "-c", "import matplotlib.font_manager"],
+            cwd=workspace,
+            env=env,
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ProofError("PLOT_FONT_CACHE_PREPARATION_FAILED") from exc
+    cache = Path(env["MPLCONFIGDIR"])
+    if not any(p.is_file() and not p.is_symlink() and p.stat().st_size
+               for p in cache.glob("fontlist-v*.json")):
+        raise ProofError("PLOT_FONT_CACHE_MISSING")
+
+
 def verify_kernel(name, expected_python, manager=None):
     from jupyter_client.kernelspec import KernelSpecManager
 
@@ -814,6 +837,10 @@ async def execute_strict(
         assert_pristine(workspace)
         if "force_raise_errors" not in NotebookClient.class_traits():
             raise ProofError("NBCLIENT_STRICT_CONTROLS_UNAVAILABLE")
+        if budget_guard:
+            current_stage = "plot_font_cache"
+            prepare_plot_font_cache(workspace, env["IDD_SAMPLE_DATASET"], expected_python)
+            current_stage = "initialization"
         evidence.data["nbclient"] = {
             "version": importlib.metadata.version("nbclient"),
             "allow_errors": False,

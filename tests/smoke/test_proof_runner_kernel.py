@@ -219,7 +219,9 @@ def _check_strict_startup(tmp_path, scenario):
     assert notebook.cells[0].cell_type == "markdown"
     notebook.cells[0] = nbformat.v4.new_code_cell("""
 import os, sys
+from pathlib import Path
 
+assert list(Path(os.environ["MPLCONFIGDIR"]).glob("fontlist-v*.json"))
 _startup_connection_attempts = []
 
 def _block_test_connections(event, args):

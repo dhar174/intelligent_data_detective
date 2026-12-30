@@ -209,6 +209,33 @@ def test_pristine_check_refuses_state_created_during_setup(tmp_path, stale):
     assert path.read_text() == "do not delete"
 
 
+@pytest.mark.parametrize("writes_cache", [True, False])
+def test_plot_font_setup_uses_the_attempt_cache_without_credentials(
+    tmp_path, monkeypatch, writes_cache
+):
+    proof = proof_module()
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-credential-for-negative-control")
+
+    def warm(command, *, cwd, env, capture_output, check, timeout):
+        assert command == [
+            sys.executable, "-I", "-B", "-c", "import matplotlib.font_manager"
+        ]
+        assert cwd == tmp_path
+        assert capture_output and check and timeout == 30
+        assert "OPENAI_API_KEY" not in env
+        cache = Path(env["MPLCONFIGDIR"])
+        assert cache == tmp_path / "matplotlib"
+        if writes_cache:
+            (cache / "fontlist-vtest.json").write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(proof.subprocess, "run", warm)
+    if writes_cache:
+        proof.prepare_plot_font_cache(tmp_path, "retail_orders", sys.executable)
+    else:
+        with pytest.raises(proof.ProofError, match="PLOT_FONT_CACHE_MISSING"):
+            proof.prepare_plot_font_cache(tmp_path, "retail_orders", sys.executable)
+
+
 def test_actual_install_flag_is_part_of_kernel_identity(tmp_path):
     proof = proof_module()
     observed = proof.observe_namespace({}, "identity")
