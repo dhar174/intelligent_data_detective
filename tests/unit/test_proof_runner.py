@@ -321,11 +321,11 @@ def stage_validator_snapshot(proof, workspace, evidence):
     for name in proof.PROOF_VALIDATOR_FILES:
         source = Path(proof.__file__).with_name(name)
         (workspace / name).write_bytes(source.read_bytes())
-    record_validator_snapshot(proof, workspace, evidence)
+    evidence.data["sources"] = validator_snapshot(proof, workspace)
 
 
-def record_validator_snapshot(proof, workspace, evidence):
-    evidence.data["sources"] = {
+def validator_snapshot(proof, workspace):
+    return {
         name: proof.hashes((workspace / name).read_bytes())
         for name in proof.PROOF_VALIDATOR_FILES
     }
@@ -450,7 +450,7 @@ def test_both_validator_failures_are_recorded_without_touching_mtime(tmp_path):
         )
     evidence = proof.Evidence(evidence_dir, "synthetic-no-key")
     evidence.data["scenario"] = "sample_dirty"
-    record_validator_snapshot(proof, workspace, evidence)
+    evidence.data["sources"] = validator_snapshot(proof, workspace)
     (evidence_dir / "console.log").write_text("synthetic")
     before = run.stat().st_mtime_ns
     assert (
@@ -485,9 +485,7 @@ def test_proof_validators_use_selected_venv(tmp_path, monkeypatch, exit_codes):
             ),
             workspace / proof.NOTEBOOK,
         )
-        for name, code in zip(
-            ("validate_run.py", "validate_artifact_quality.py"), exit_codes
-        ):
+        for name, code in zip(proof.PROOF_VALIDATOR_FILES, exit_codes, strict=True):
             output = (
                 "print(json.dumps(dict(executable=sys.executable, "
                 "complete_log_scan=dict(status='CLEAR', matched_markers=[]))))\n"
@@ -500,7 +498,7 @@ def test_proof_validators_use_selected_venv(tmp_path, monkeypatch, exit_codes):
                 + f"sys.exit({code})\n",
                 encoding="utf-8",
             )
-        return {}
+        return validator_snapshot(proof, workspace)
 
     async def synthetic_execution(notebook, *, workspace, evidence, **kwargs):
         assert kwargs["expected_python"] == python
