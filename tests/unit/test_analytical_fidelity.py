@@ -176,6 +176,18 @@ class RankingFidelityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "malformed ranking claim"):
             self.result()
 
+    def test_less_than_comparison_in_prose_does_not_hide_plain_claims(self):
+        self.write_outputs(lines=("B<C for available cases.", "", AVAILABLE_LINE, COMPLETE_LINE))
+        self.assertEqual(self.result()["status"], "PASS")
+
+    def test_less_than_comparison_does_not_hide_a_visible_wrong_duplicate(self):
+        wrong_claim = COMPLETE_LINE.replace("B=31/50", "B=31/53")
+        self.write_outputs(lines=(
+            AVAILABLE_LINE, COMPLETE_LINE, "", "B<C for available cases.", "", wrong_claim,
+        ))
+        with self.assertRaisesRegex(ValueError, "report repeats complete_case"):
+            self.result()
+
     def test_nested_raw_html_examples_do_not_supply_report_coverage(self):
         self.write_outputs(lines=(
             "<div",

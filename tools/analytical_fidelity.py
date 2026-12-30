@@ -22,7 +22,8 @@ REPORT_CLAIM = re.compile(
     r"B=([0-9]+)/([0-9]+) \| C=([0-9]+)/([0-9]+) \| (B>C|C>B|B=C)"
 )
 FENCE = re.compile(r"^ {0,3}(~{3,}|`{3,})(.*)$")
-HTML_MARKUP = re.compile(r"<!--|<[A-Za-z][\w-]*(?=[ \t/>]|$)")
+HTML_BLOCK_START = re.compile(r"^ {0,3}<[A-Za-z][\w-]*(?=[ \t/>]|$)")
+INLINE_HTML = re.compile(r"""<!--|<[A-Za-z][\w-]*(?=[ \t/>])(?:[^<>"']|"[^"]*"|'[^']*')*>""")
 HTML_TAG = re.compile(r"[A-Za-z][\w-]*")
 INDENTED_CODE = re.compile(r"^(?: {4}| {0,3}\t)")
 INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
@@ -146,7 +147,8 @@ def _claims_from_markdown(markdown, source):
                 continue
         if not line.startswith(MARKER):
             markup_line = INLINE_CODE.sub("", line)
-            markup = HTML_MARKUP.search(markup_line)
+            # An incomplete tag can start a block, but inline prose can use < for comparisons.
+            markup = HTML_BLOCK_START.match(markup_line) or INLINE_HTML.search(markup_line)
             if markup:
                 raw_html.feed(markup_line[markup.start():] + "\n")
             continue
