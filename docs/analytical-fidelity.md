@@ -16,7 +16,7 @@ The frozen [synthetic CSV](../tests/fixtures/analytical_fidelity/ranking_reversa
 
 ## Run the evaluator
 
-Ask IDD to compute both policies and use one top-level bullet per policy in both `AnalysisInsights.summary` and the final report. Use the template below in the request and let the analyst fill in the counts and ranking. Only plain top-level Markdown bullets count toward coverage. Fenced examples, HTML comments, and claims inside raw HTML blocks are excluded.
+Ask IDD to compute both policies and use one top-level bullet per policy in both `AnalysisInsights.summary` and the final report. Use the template below in the request and let the analyst fill in the counts and ranking. Only plain top-level Markdown bullets count toward coverage. The scorer skips code examples, HTML comments, and claims inside raw HTML blocks. A visible ranking bullet with extra markup, such as a trailing HTML comment, is malformed input.
 
 ```markdown
 - Ranking claim | <available_case or complete_case> | B=<successes>/<observed> | C=<successes>/<observed> | <B>C, C>B, or B=C>

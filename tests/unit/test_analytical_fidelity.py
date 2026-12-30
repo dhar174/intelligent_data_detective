@@ -140,6 +140,42 @@ class RankingFidelityTests(unittest.TestCase):
         self.write_outputs(lines=("The `<!--` token opens an HTML comment.", AVAILABLE_LINE, COMPLETE_LINE))
         self.assertEqual(self.result()["status"], "PASS")
 
+    def test_html_block_after_comment_is_excluded_then_plain_claims_can_resume(self):
+        self.write_outputs(lines=(
+            "<!-- note --><div hidden>",
+            AVAILABLE_LINE,
+            COMPLETE_LINE,
+            "</div>",
+            AVAILABLE_LINE,
+        ))
+        result = self.result()
+        self.assertEqual(result["required_coverage"]["missing"], [
+            {"policy": "complete_case", "source": "report"},
+        ])
+        self.assertEqual(
+            result["cases"]["available_case"]["report_vs_reference"]["status"], "PASS"
+        )
+
+    def test_indented_comment_example_does_not_hide_plain_claims(self):
+        self.write_outputs(lines=("    <!--", "", AVAILABLE_LINE, COMPLETE_LINE))
+        self.assertEqual(self.result()["status"], "PASS")
+
+    def test_indented_comment_example_does_not_expose_fenced_claims(self):
+        self.write_outputs(lines=(
+            "    <!--", "", "~~~", "-->", "", AVAILABLE_LINE, COMPLETE_LINE, "~~~"
+        ))
+        result = self.result()
+        self.assertEqual(result["required_coverage"]["missing"], [
+            {"policy": "available_case", "source": "report"},
+            {"policy": "complete_case", "source": "report"},
+        ])
+
+    def test_visible_wrong_duplicate_with_comment_is_rejected(self):
+        wrong_claim = COMPLETE_LINE.replace("B=31/50", "B=31/53")
+        self.write_outputs(lines=(AVAILABLE_LINE, COMPLETE_LINE, wrong_claim + " <!-- reviewed -->"))
+        with self.assertRaisesRegex(ValueError, "malformed ranking claim"):
+            self.result()
+
     def test_nested_raw_html_examples_do_not_supply_report_coverage(self):
         self.write_outputs(lines=(
             "<div",
@@ -175,6 +211,17 @@ class RankingFidelityTests(unittest.TestCase):
             main([str(FIXTURE), str(self.findings), str(self.report)])
         self.assertEqual(result.exception.code, 2)
         self.assertIn("duplicate JSON key 'summary'", stderr.getvalue())
+
+    def test_non_json_number_literals_are_rejected_in_saved_metadata(self):
+        summary = json.dumps(AVAILABLE_LINE + "\n" + COMPLETE_LINE)
+        for literal in ("NaN", "Infinity", "-Infinity"):
+            with self.subTest(literal=literal):
+                self.findings.write_text(
+                    f'{{"summary": {summary}, "finished_this_task": {literal}}}',
+                    encoding="utf-8",
+                )
+                with self.assertRaisesRegex(ValueError, "invalid JSON constant"):
+                    self.result()
 
     def test_unterminated_csv_field_fails_instead_of_supplying_reference_data(self):
         malformed = self.findings.with_suffix(".csv")

@@ -22,9 +22,10 @@ REPORT_CLAIM = re.compile(
     r"B=([0-9]+)/([0-9]+) \| C=([0-9]+)/([0-9]+) \| (B>C|C>B|B=C)"
 )
 FENCE = re.compile(r"^ {0,3}(~{3,}|`{3,})(.*)$")
-HTML_BLOCK = re.compile(r"^ {0,3}<[a-zA-Z][\w-]*(?=[ \t/>]|$)")
+HTML_MARKUP = re.compile(r"<!--|<[A-Za-z][\w-]*(?=[ \t/>]|$)")
+HTML_TAG = re.compile(r"[A-Za-z][\w-]*")
+INDENTED_CODE = re.compile(r"^(?: {4}| {0,3}\t)")
 INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
-COMMENT_MARKER = re.compile(r"<!--|-->")
 VOID_HTML_TAGS = frozenset(
     "area base br col embed hr img input link meta param source track wbr".split()
 )
@@ -108,7 +109,7 @@ class _RawHTMLBlock(HTMLParser):
         return bool(self.open_tags or self.rawdata)
 
     def handle_starttag(self, tag, attrs):
-        if tag not in VOID_HTML_TAGS:
+        if HTML_TAG.fullmatch(tag) and tag not in VOID_HTML_TAGS:
             self.open_tags.append(tag)
 
     def handle_endtag(self, tag):
@@ -120,7 +121,6 @@ class _RawHTMLBlock(HTMLParser):
 def _claims_from_markdown(markdown, source):
     claims = []
     fence = None
-    in_comment = False
     raw_html = _RawHTMLBlock()
     for number, line in enumerate(markdown.splitlines(), start=1):
         boundary = FENCE.match(line)
@@ -134,23 +134,21 @@ def _claims_from_markdown(markdown, source):
                 ):
                     fence = None
             continue
-        if raw_html.active or (not in_comment and HTML_BLOCK.match(line)):
+        if raw_html.active:
             raw_html.feed(line + "\n")
             continue
-        if boundary and not in_comment:
+        if INDENTED_CODE.match(line):
+            continue
+        if boundary:
             delimiter, info = boundary.groups()
             if delimiter[0] == "~" or "`" not in info:
                 fence = delimiter
                 continue
-        hidden_line = in_comment
-        for marker in COMMENT_MARKER.findall(INLINE_CODE.sub("", line)):
-            if in_comment and marker == "-->":
-                in_comment = False
-            elif not in_comment and marker == "<!--":
-                hidden_line = in_comment = True
-        if hidden_line:
-            continue
         if not line.startswith(MARKER):
+            markup_line = INLINE_CODE.sub("", line)
+            markup = HTML_MARKUP.search(markup_line)
+            if markup:
+                raw_html.feed(markup_line[markup.start():] + "\n")
             continue
         match = REPORT_CLAIM.fullmatch(line.rstrip())
         if match is None:
@@ -168,6 +166,10 @@ def _unique_json_object(pairs):
             raise ValueError(f"findings contain duplicate JSON key {name!r}")
         fields[name] = value
     return fields
+
+
+def _reject_json_constant(value):
+    raise ValueError(f"findings contain invalid JSON constant {value!r}")
 
 
 def _findings_claims(payload):
@@ -199,7 +201,9 @@ def evaluate(fixture: Path, findings: Path, report: Path) -> dict:
     findings_data = findings.read_bytes()
     report_data = report.read_bytes()
     payload = json.loads(
-        findings_data.decode("utf-8-sig"), object_pairs_hook=_unique_json_object
+        findings_data.decode("utf-8-sig"),
+        object_pairs_hook=_unique_json_object,
+        parse_constant=_reject_json_constant,
     )
     claims = _findings_claims(payload)
     structured = _index_claims(claims, "structured")
