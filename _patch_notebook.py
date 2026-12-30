@@ -1569,7 +1569,55 @@ def _cp5_analyst_retrieval_guard(request, handler):
                 + "".join(lines[safe_node.end_lineno :])
             )
 
-            node_block = r'''def _cp5_analyst_context(state, assignment):
+            node_block = r'''def _cp5_analyst_plot_plan():
+    """Describe the available fixture plots before planning, never repair a model result."""
+    if not _cp5_budget_boundary_active():
+        return {}
+    if globals().get("sample_choice") == "sample_dirty":
+        return {
+            "histogram": dict(title="Histogram: value", style="default", columns=["value"], bins=10,
+                              viz_instructions="Use create_histogram on value with 10 bins."),
+            "bar": dict(title="Counts by category", style="default", columns=["category"],
+                        x="category", agg="count",
+                        viz_instructions="Use create_count_bar with column=category, order=[A, B, C], show_counts=true."),
+            "scatter": dict(title="Scatter: score vs value", style="default",
+                            columns=["value", "score"], x="value", y="score",
+                            viz_instructions="Use create_scatter_plot with x=value, y=score, alpha=0.68."),
+        }
+    if globals().get("sample_choice") != "retail_orders":
+        return {}
+    return {
+        "histogram": dict(title="Histogram: net_revenue", style="default",
+                          columns=["net_revenue"], bins=16,
+                          viz_instructions="Use create_histogram on net_revenue with 16 bins."),
+        "scatter": dict(title="Scatter: net_revenue vs discount_rate", style="default",
+                        columns=["discount_rate", "net_revenue"], x="discount_rate", y="net_revenue",
+                        viz_instructions="Use create_scatter_plot with x=discount_rate, y=net_revenue, alpha=0.68."),
+        "box": dict(title="Box plot: satisfaction_score by support_tickets", style="default",
+                    columns=["support_tickets", "satisfaction_score"], x="support_tickets", y="satisfaction_score",
+                    viz_instructions="Use create_box_plot with group=support_tickets, values=satisfaction_score, rotate_xticks=0."),
+    }
+
+
+def _cp5_analyst_check_plot_plan(specs, revision):
+    plan = _cp5_analyst_plot_plan()
+    if not plan:
+        return
+    scenario = globals()["sample_choice"]
+    label = "retail" if scenario == "retail_orders" else scenario
+    if len(specs) != len(plan) or {s.viz_type for s in specs} != set(plan):
+        raise ValueError(f"strict {label} plan requires one of each: {', '.join(plan)}")
+    for spec in specs:
+        required = plan[spec.viz_type]
+        fields = ("title", "style", "columns", "x", "y", "agg", "query", "limit", "hue")
+        exact = not revision or scenario == "sample_dirty"
+        if (spec.df_id != scenario or any(getattr(spec, key) != required.get(key) for key in fields)
+                or (exact and (spec.bins != required.get("bins")
+                               or spec.viz_instructions.strip() != required["viz_instructions"]))):
+            raise ValueError(f"unsupported strict {label} rendering assignment: {spec.viz_type}")
+
+
+def _cp5_analyst_context(state, assignment):
     """Build compact, current analysis context without carrying encoded previews."""
     import json as _cp5_json
 
@@ -1667,6 +1715,30 @@ def _cp5_analyst_retrieval_guard(request, handler):
         "memories": _plain(state.get("memories", "")),
         "available_dataframe_ids": _available_ids,
     }
+    plan = _cp5_analyst_plot_plan()
+    if plan:
+        scenario = globals()["sample_choice"]
+        sample = scenario == "sample_dirty"
+        _payload["plotting_limits"] = (
+            "Only the listed value histogram, category count bars and score vs value scatter are supported. "
+            "Use create_count_bar for text categories. It computes and labels counts from the registered data. "
+            "No custom Python, added captions, trend lines or annotations. Put imputation notes and "
+            "correlation statistics in analysis text. Keep the supplied titles and default styling."
+            if sample else
+            "Plan only built-in histogram, scatter or grouped box plots of existing columns. "
+            "No custom Python, aggregate bars, fitted lines, annotations or custom tick formatting. "
+            "These tools generate fixed titles and use default styling. Preserve both on revision. "
+            "Put regional/channel comparisons, counts, statistics and caveats in the analysis text."
+        )
+        _payload["required_visualizations"] = plan
+        _payload["planning_contract"] = (
+            f"Return exactly three recommended_visualizations for df_id {scenario}. Each key "
+            "of required_visualizations is the literal viz_type. Copy its fields exactly, including "
+            "title, style and viz_instructions word for word. Set absent fields among x, y, bins, agg, query, "
+            "limit, hue to null. Supply unique IDs and concise descriptions without extra requirements. "
+            + ("Preserve the required fields on revision. Report unsupported requests as blockers."
+               if sample else "On revision only, adjust instructions or bins to address feedback within plotting_limits.")
+        )
     return _cp5_json.dumps(_payload, ensure_ascii=False, separators=(",", ":"), default=str)
 
 
@@ -1870,6 +1942,7 @@ def analyst_node(state: State):
             raise ValueError(f"analyst integrity: duplicate visualization ID {spec.viz_id!r}")
         seen_ids.add(spec.viz_id)
 
+    _cp5_analyst_check_plot_plan(specs, _is_revision)
     viz_tasks = [spec.viz_instructions for spec in specs]
     memory_text = (
         "Analysis produced the following insights:\n"
@@ -2444,8 +2517,34 @@ def _cp5_visible_plot_result(content, artifact):
     visible = {k: artifact[k] for k in (
         "image_path", "plot_type", "dataframe_id", "x", "y", "columns"
     ) if k in artifact}
+    if artifact.get("plot_type") == "bar":
+        visible.update({key: artifact[key] for key in (
+            "categories", "counts", "title", "x_label", "y_label", "show_counts"
+        )})
     return json.dumps({"message": content, **visible}, default=str)
 """
+    source += '''
+
+@tool("create_count_bar", response_format="content_and_artifact")
+def create_count_bar(df_id: str, column: str, *, order: Optional[List[str]] = None,
+                     show_counts: bool = True, title: Optional[str] = None,
+                     x_label: Optional[str] = None, y_label: str = "Count"):
+    """Count rows by text category and save a labeled bar chart. Order lists every category once.
+
+    Use for 1-20 nonmissing categories. Defaults to sorted labels, counts above the bars,
+    title 'Counts by <column>', and the column name on the x axis. No numeric values required.
+    """
+    from idd_tools import render_count_bar
+    artifact = render_count_bar(
+        df_id, column, runtime=globals().get("RUNTIME"), order=order,
+        show_counts=show_counts, title=title, x_label=x_label, y_label=y_label,
+    )
+    if artifact.get("status") == "error":
+        return "Error: " + artifact["reason"], {"error": artifact}
+    return _cp5_visible_plot_result("Category counts plotted.", artifact), artifact
+
+visualization_tools.append(create_count_bar)
+'''
     cells[32]["source"] = source
 
     source = join_source(cells[57]["source"])
@@ -2551,10 +2650,11 @@ def _cp5_validated_figure_path(raw_path, state):
         source,
         "    # Pass the assigned ID to the model instead of rewriting its output ID.",
         """    task += ("\\nUse the actual saved path returned by plotting tools, not an intended filename. "
-             "For custom Python plots use an explicitly owned current-run artifact path. "
              "Failed tool output does not establish that a figure exists. Complete only after "
              "the PNG exists, retain the assigned visualization ID, and never invent a saved path.")
-    task += f"\\nOwned current-run directory: {_cp5_current_run_root().as_posix()}. Custom plots must use the supplied absolute custom_plot_output_path inside this directory."
+    task += f"\\nOwned current-run directory: {_cp5_current_run_root().as_posix()}."
+    if not _cp5_budget_boundary_active():
+        task += " Custom plots must use the supplied absolute custom_plot_output_path inside this directory."
     vis_vars["visualization_task"] = task
     # Pass the assigned ID to the model instead of rewriting its output ID.""",
         patch_id="worker saved-path contract",
@@ -2724,6 +2824,16 @@ def apply_cp5_numeric_series_patch(cells):
     source = source.replace(before, body, 1)
     ast.parse(source)
     cells[32]["source"] = source
+
+
+def apply_cp5_histogram_bins_patch(cells):
+    """Keep a validated scalar count for both rendering and histogram evidence."""
+    source = join_source(cells[32]["source"])
+    anchor = "            raise ValueError('`bins` must be positive, when an integer')\n"
+    cells[32]["source"] = replace_required(
+        source, anchor, anchor + "        return int(n_equal_bins)\n",
+        patch_id="CP5 preserve an explicit histogram bin count",
+    )
 
 
 def apply_cp5_conversion_reporting_patch(cells):
@@ -3464,13 +3574,14 @@ def apply_cp5_visualization_assignment_patch(cells):
                 _cp5_spec.model_dump(mode="json", exclude={"finished_this_task"}),
                 sort_keys=True)
         )
-    vis_vars["visualization_task"] += (
-        "\\nEvery Python call starts with a fresh namespace. Pass df_id explicitly on each data call "
-        "using the assigned VizSpec.df_id; the DataFrame is then available as df. Registry IDs are "
-        "not Python variable aliases. Keep imports, transformations, rendering and saving together "
-        "in one call. Read the actual returned path and verify the file; correct tool errors rather "
-        "than repeating unchanged code. Failed execution never establishes successful completion."
-    )''', patch_id="complete visualization spec and fresh Python namespace delivery")
+    if not _cp5_budget_boundary_active():
+        vis_vars["visualization_task"] += (
+            "\\nEvery Python call starts with a fresh namespace. Pass df_id explicitly on each data call "
+            "using the assigned VizSpec.df_id; the DataFrame is then available as df. Registry IDs are "
+            "not Python variable aliases. Keep imports, transformations, rendering and saving together "
+            "in one call. Read the actual returned path and verify the file; correct tool errors rather "
+            "than repeating unchanged code. Failed execution never establishes successful completion."
+        )''', patch_id="complete visualization spec and fresh Python namespace delivery")
     source = replace_required(source, '''    _msgs = (state.get("messages") or [])
     newest_msg = (_msgs[-1] if _msgs else None) or state.get("last_agent_message") or state["final_turn_msgs_list"][-1] or AIMessage(content="No message available")
 
@@ -3496,13 +3607,20 @@ def _cp5_visualization_messages(state, variables, emergency_messages=()):
     spec = state.get("viz_spec") or state.get("individual_viz_task")
     if isinstance(spec, dict):
         spec = VizSpec.model_validate(spec)
+    strict = _cp5_budget_boundary_active()
+    rendering = (
+        "Use only the available built-in plotting tools with the assigned df_id. "
+        "Never substitute a different chart for an unsupported assignment. "
+        if strict else
+        "Use Python for required features unsupported by a built-in plot tool "
+        "(such as an overall regression line or custom annotations), with explicit df_id, complete "
+        "same-call plotting code and the owned output path. "
+    )
     contract = (
         "Generate only this worker's assigned visualization from the provided spec and actual data. "
         "The original user request and pipeline assignment are background context, not additional "
         "figures or reporting tasks for this worker. Preserve the assigned figure ID and use the "
-        "actual returned current-run PNG path. Use Python for required features unsupported by a built-in plot tool "
-        "(such as an overall regression line or custom annotations), with explicit df_id, complete "
-        "same-call plotting code and the owned output path. A saved PNG omitting required features "
+        f"actual returned current-run PNG path. {rendering}A saved PNG omitting required features "
         "is still unfinished. Verify concrete output and correct real issues; "
         "do not repeatedly retrieve unchanged figures in pursuit of unspecified perfection. "
         "After producing the required real PNG, call VisualizationResults natively with its actual "
@@ -3515,11 +3633,16 @@ def _cp5_visualization_messages(state, variables, emergency_messages=()):
         "finished_this_task=True only when all required children are complete; otherwise set the "
         "parent False and explain the blocker. Never copy an upstream spec's pending status into "
         "a completed figure, or upgrade a genuinely unfinished figure just because a file exists."
-        " For custom Python plots, save to the absolute custom_plot_output_path supplied below, "
-        "which overrides any destination mentioned in the planner's spec or code. "
-        "create its parent directory if needed, and print the full saved path. Copy that path "
-        "unchanged into the result; never substitute a basename or reconstruct a Windows "
-        "backslash literal. The supplied forward-slash spelling is safe in Python on Windows. "
+    )
+    if not strict:
+        contract += (
+            " For custom Python plots, save to the absolute custom_plot_output_path supplied below, "
+            "which overrides any destination mentioned in the planner's spec or code. "
+            "Create its parent directory if needed, and print the full saved path. Copy that path "
+            "unchanged into the result; never substitute a basename or reconstruct a Windows "
+            "backslash literal. The supplied forward-slash spelling is safe in Python on Windows."
+        )
+    contract += " " + (
         "Built-in plotting tools may choose their own owned filename; use their actual returned path."
     )
     emergency = [str(message.content) for message in emergency_messages if message is not None]
@@ -3729,7 +3852,7 @@ def apply_cp5_worker_inspection_scope_patch(cells):
 
     plot_tools = {
         "create_histogram", "create_scatter_plot", "create_box_plot",
-        "create_violin_plot", "create_correlation_heatmap",
+        "create_violin_plot", "create_correlation_heatmap", "create_count_bar",
     }
 
     @wrap_tool_call
@@ -3761,6 +3884,21 @@ def apply_cp5_worker_inspection_scope_patch(cells):
 
         root = _cp5_current_run_root() / "visualizations"
         if call["name"] in plot_tools:
+            if (_cp5_budget_boundary_active() and globals().get("sample_choice") == "sample_dirty"
+                    and spec.get("viz_type") == "bar"):
+                # A numeric histogram or an ID grouped by hue is not a category axis.
+                if (call["name"] != "create_count_bar" or args.get("df_id") != spec["df_id"]
+                        or args.get("column") != "category"
+                        or args.get("order") not in (None, ["A", "B", "C"])
+                        or args.get("show_counts", True) is not True
+                        or args.get("title") not in (None, spec["title"])
+                        or args.get("x_label") not in (None, "category")
+                        or args.get("y_label", "Count") != "Count"):
+                    return ToolMessage(
+                        name=call["name"], tool_call_id=call["id"], status="error",
+                        content="Use create_count_bar with df_id=sample_dirty, column=category "
+                                "and default labels, ordering and title. No chart was rendered.",
+                    )
             result = handler(request)
             if (isinstance(result, ToolMessage) and result.status != "error"
                     and isinstance(result.artifact, dict) and not result.artifact.get("error")):
@@ -4000,6 +4138,20 @@ def main():
     print(
         "✅ Cell idx 4: applied headless install suppression guard (P2-SKIP-INSTALLS)"
     )
+
+    # Package metadata is available in-process, including in the strict kernel.
+    c13 = cells[13]
+    c13["source"] = replace_required(
+        join_source(c13["source"]),
+        "!pip show --verbose langchain_experimental",
+        "from importlib.metadata import distribution as _idd_distribution\n"
+        "_idd_experimental = _idd_distribution('langchain-experimental')\n"
+        "print('Name:', _idd_experimental.metadata['Name'])\n"
+        "print('Version:', _idd_experimental.version)",
+        patch_id="CP5 in-process package metadata",
+    )
+    c13["outputs"] = []
+    c13["execution_count"] = None
 
     # --- Patch DataFrameRegistry (cell idx 19): fix unbound 'path' for new df_id (P3-DF-REG-PATH) ---
     df_reg_cells = [
@@ -19197,6 +19349,7 @@ def main():
     apply_cp5_repl_isolation_patch(cells)
     apply_cp5_datetime_conversion_patch(cells)
     apply_cp5_numeric_series_patch(cells)
+    apply_cp5_histogram_bins_patch(cells)
     apply_cp5_conversion_reporting_patch(cells)
     apply_cp5_csv_export_dimensions_patch(cells)
     apply_cp5_query_result_content_patch(cells)

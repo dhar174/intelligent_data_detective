@@ -261,6 +261,87 @@ def handle_tool_errors(func: Callable[..., Any]) -> Callable[..., Any]:
     return wrapper
 
 
+@handle_tool_errors
+def render_count_bar(
+    df_id: str,
+    column: str,
+    *,
+    runtime: Any,
+    order: Optional[list[str]] = None,
+    show_counts: bool = True,
+    title: Optional[str] = None,
+    x_label: Optional[str] = None,
+    y_label: str = "Count",
+) -> dict[str, Any]:
+    """Render observed text-category frequencies into the owning run's PNG directory."""
+    if not validate_dataframe_exists(df_id):
+        raise ValueError("Expected a nonempty registered frame")
+    from uuid import uuid4
+
+    from matplotlib.figure import Figure
+    from matplotlib.ticker import MaxNLocator
+
+    def invalid(reason: str) -> dict[str, str]:
+        return _tool_error("render_count_bar", reason, "Check the column, order and labels.")
+
+    def label_ok(value: Any, limit: int) -> bool:
+        return (
+            isinstance(value, str) and 0 < len(value) <= limit
+            and value.isprintable() and value == value.strip()
+        )
+
+    if not getattr(runtime, "artifacts_dir", None):
+        return invalid("A current artifact directory is required.")
+    frame = get_global_registry().get_dataframe(df_id)
+    if column not in frame or not isinstance(frame[column], pd.Series):
+        return invalid("Choose one existing, unambiguous category column.")
+    values = frame[column]
+    if not all(label_ok(value, 40) for value in values):
+        return invalid("Use nonmissing text categories of 1 to 40 printable characters.")
+    frequencies = values.value_counts()
+    observed = frequencies[frequencies > 0].to_dict()
+    if not 1 <= len(observed) <= 20:
+        return invalid("Choose a column with 1 to 20 observed categories.")
+    labels = sorted(observed) if order is None else order
+    if len(labels) != len(observed) or set(labels) != set(observed):
+        return invalid("Order must include every observed category exactly once.")
+    title = f"Counts by {column}" if title is None else title
+    x_label = column if x_label is None else x_label
+    if not all(label_ok(text, 80) for text in (title, x_label, y_label)):
+        return invalid("Use short, single-line display labels.")
+    counts = [int(observed[label]) for label in labels]
+    fig = Figure(figsize=(max(7, len(labels) * 0.62), 5), layout="constrained")
+    ax = fig.subplots()
+    positions = range(len(labels))
+    bars = ax.bar(positions, counts, color="#27678b", width=0.68)
+    ax.set_axisbelow(True)
+    ax.grid(axis="y", color="#dce4eb", linewidth=0.7)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.set_ylim(0, max(counts) * 1.16)
+    ax.yaxis.set_major_locator(MaxNLocator(integer=True))
+    plain = {"parse_math": False, "usetex": False}
+    rotate = len(labels) > 8 or max(map(len, labels)) > 10
+    ax.set_xticks(positions, labels, rotation=45 if rotate else 0,
+                  ha="right" if rotate else "center", **plain)
+    ax.set_xlabel(x_label, **plain)
+    ax.set_ylabel(y_label, **plain)
+    ax.set_title(title, pad=12, **plain)
+    if show_counts:
+        ax.bar_label(bars, labels=[str(n) for n in counts], padding=4)
+    path = _resolve_artifact_path(
+        f"count_bar__{uuid4().hex}.png",
+        config={"configurable": {"runtime": runtime}},
+        subdir="visualizations",
+    )
+    fig.savefig(path, format="png", dpi=144, bbox_inches="tight")
+    return {
+        "image_path": str(path), "plot_type": "bar", "dataframe_id": df_id,
+        "columns": [column], "categories": labels, "counts": counts,
+        "title": title, "x_label": x_label, "y_label": y_label,
+        "show_counts": show_counts,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Artifact Path Resolution & PR #149 Security Containment
 # ---------------------------------------------------------------------------

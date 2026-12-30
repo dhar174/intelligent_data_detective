@@ -1,4 +1,4 @@
-"""Strict execution uses real Jupyter with synthetic notebooks, never model calls."""
+"""Exercise strict execution in real Jupyter without live model calls."""
 
 import asyncio
 import copy
@@ -55,6 +55,7 @@ def execute(
     observation_cells=None,
     setup=None,
     budget_guard=False,
+    scenario="sample_dirty",
 ):
     proof = proof_module()
     workspace, evidence_dir = proof.create_attempt(tmp_path / "attempt")
@@ -64,7 +65,7 @@ def execute(
     shutil.copy2(Path(proof.__file__), workspace / "idd_proof.py")
     if budget_guard:
         shutil.copy2(Path(proof.__file__).with_name("idd_proof_budget.py"), workspace)
-    nb = nbformat.v4.new_notebook(
+    nb = sources if isinstance(sources, nbformat.NotebookNode) else nbformat.v4.new_notebook(
         cells=[
             nbformat.v4.new_code_cell(s, metadata={"tags": ["raises-exception"]})
             for s in sources
@@ -75,7 +76,7 @@ def execute(
     evidence = proof.Evidence(evidence_dir, "synthetic-no-key")
     if setup:
         setup(workspace, evidence)
-    env = proof.child_environment(workspace, "sample_dirty", "none", os.environ)
+    env = proof.child_environment(workspace, scenario, "none", os.environ)
     # Match the established harness's no-key environment; block external sockets
     # in the synthetic first cell without blocking Jupyter loopback sockets.
     original = copy.deepcopy([c.source for c in nb.cells])
@@ -141,7 +142,8 @@ def test_child_interpreter_mismatch_stops_before_first_cell(tmp_path):
 
 
 def test_synthetic_success_is_never_cp5_pass(tmp_path):
-    error, record, _, _ = execute(tmp_path, ["print('synthetic only')"])
+    error, record, workspace, _ = execute(tmp_path, ["print('synthetic only')"])
+    assert not (workspace / "validate_run.py").exists()
     assert error is None
     assert record["execution"]["status"] == "COMPLETED"
     assert record["execution_kind"] == "synthetic-no-key"
@@ -173,6 +175,117 @@ def test_budget_refusal_stops_even_if_notebook_catches_it(tmp_path):
     receipt = json.loads((evidence / "budget.json").read_bytes())
     assert receipt["admitted_requests"] == 0
     assert receipt["failure"] == "BUDGET_ENDPOINT_OR_RETRY_REFUSED"
+
+
+def test_generated_package_metadata_cell_runs_under_strict_boundary(tmp_path):
+    repo = Path(__file__).resolve().parents[2]
+    notebook = json.loads((repo / "IntelligentDataDetective_beta_v5_patched.ipynb").read_bytes())
+    source = "".join(notebook["cells"][13]["source"])
+    error, result, workspace, evidence = execute(
+        tmp_path,
+        [source, "from pathlib import Path\nPath('METADATA_COMPLETE').touch()"],
+        budget_guard=True,
+    )
+    assert error is None, error
+    assert result["kernel_cleanup"] == "CONTEXT_CLOSED"
+    assert (workspace / "METADATA_COMPLETE").is_file()
+    receipt = json.loads((evidence / "budget.json").read_bytes())
+    assert receipt["admitted_requests"] == 0
+    assert receipt["failure"] is None
+    saved = nbformat.read(evidence / "executed.ipynb", as_version=4)
+    output = "".join(o.get("text", "") for o in saved.cells[0].outputs)
+    from importlib.metadata import version
+    assert version("langchain-experimental") in output
+
+
+def test_generated_retail_startup_completes_under_strict_boundary(tmp_path):
+    _check_strict_startup(tmp_path, "retail_orders")
+
+
+def test_generated_sample_count_bar_under_strict_boundary(tmp_path):
+    _check_strict_startup(tmp_path, "sample_dirty")
+
+
+def _check_strict_startup(tmp_path, scenario):
+    import shutil
+
+    proof = proof_module()
+    repo = Path(proof.__file__).resolve().parent
+    generated = json.loads((repo / proof.NOTEBOOK).read_bytes())
+    # Execute the production startup up to, but excluding, the workflow stream.
+    assert "stream_graph_output(" in "".join(generated["cells"][75]["source"])
+    generated["cells"] = generated["cells"][:75]
+    notebook = nbformat.reads(json.dumps(generated), as_version=4)
+    assert notebook.cells[0].cell_type == "markdown"
+    notebook.cells[0] = nbformat.v4.new_code_cell("""
+import os, sys
+
+_startup_connection_attempts = []
+
+def _block_test_connections(event, args):
+    if event == 'socket.connect':
+        _startup_connection_attempts.append(event)
+        raise AssertionError('STARTUP_MUST_NOT_CONNECT')
+
+sys.addaudithook(_block_test_connections)
+os.environ['OPENAI_API_KEY'] = 'synthetic-startup-test'
+""")
+    notebook.cells.append(nbformat.v4.new_code_cell("""
+from langchain_openai import ChatOpenAI
+from idd_proof_budget import AsyncBudgetTransport, BudgetTransport
+
+assert not _startup_connection_attempts
+models = [value for value in tuple(globals().values()) if isinstance(value, ChatOpenAI)]
+assert models
+for model in models:
+    assert isinstance(model.root_client._client._transport, BudgetTransport)
+    assert isinstance(model.root_async_client._client._transport, AsyncBudgetTransport)
+    assert model.root_client.max_retries == model.root_async_client.max_retries == 0
+"""))
+    if scenario == "sample_dirty":
+        notebook.cells[-1].source += """
+from pathlib import Path
+from PIL import Image
+
+assert sample_choice == "sample_dirty"
+assert _cp5_budget_boundary_active()
+assert create_count_bar in visualization_tools
+assert "python_repl_tool" not in {tool.name for tool in visualization_tools}
+assert _cp5_analyst_plot_plan()["bar"]["agg"] == "count"
+result = create_count_bar.invoke({
+    "type": "tool_call", "id": "sample-count", "name": "create_count_bar",
+    "args": {"df_id": df_id, "column": "category", "order": ["A", "B", "C"]},
+})
+assert result.artifact["counts"] == [16, 12, 25]  # Raw fixture, before cleaning.
+saved = Path(result.artifact["image_path"])
+assert saved.parent == Path(RUNTIME.artifacts_dir).resolve() / "visualizations"
+with Image.open(saved) as png:
+    assert png.format == "PNG"
+    png.verify()
+assert not _startup_connection_attempts
+"""
+    # The production notebook uses nbformat 4.0, which has no cell IDs.
+    if notebook.nbformat_minor < 5:
+        notebook.cells[0].pop("id", None)
+        notebook.cells[-1].pop("id", None)
+
+    def copy_startup_sources(workspace, _evidence):
+        for name in proof.SOURCE_FILES:
+            dest = workspace / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(repo / name, dest)
+
+    error, result, _, evidence = execute(
+        tmp_path, notebook, timeout=90, setup=copy_startup_sources,
+        budget_guard=True, scenario=scenario,
+    )
+    assert error is None, result.get("first_failure")
+    assert result["execution"]["status"] == "COMPLETED"
+    assert result["execution"]["last_cell_index"] == 75
+    assert result["kernel_cleanup"] == "CONTEXT_CLOSED"
+    receipt = json.loads((evidence / "budget.json").read_bytes())
+    assert receipt["admitted_requests"] == receipt["pending_requests"] == 0
+    assert receipt["failure"] is None
 
 
 @pytest.mark.parametrize(("probe", "refusal"), [

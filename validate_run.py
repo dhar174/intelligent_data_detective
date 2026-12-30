@@ -48,6 +48,15 @@ TRACEBACK_RE = re.compile(r"Traceback")
 FINAL_RE = re.compile(r"\bFINAL\b")
 FINAL_FLAGS_RE = re.compile(r"viz=True\s+report=True")
 
+# OpenAI reasoning items can be printed as JSON or as a Python dict.
+# Match only a complete, quoted opaque token so adjacent log text stays visible.
+_ENCRYPTED_CONTENT_RE = re.compile(
+    r"""(?P<prefix>(?<!\\)(?P<key_quote>['"])encrypted_content(?P=key_quote)"""
+    r"""[ \t]*:[ \t]*(?P<value_quote>['"]))"""
+    r"""[A-Za-z0-9_+/-]+={0,2}(?P=value_quote)"""
+)
+
+
 # C12 heuristics.
 CORRELATION_RE = re.compile(
     r"r\s*=\s*-?\d+\.\d+|correlation[^<]{0,40}?-?\d+\.\d+", re.IGNORECASE
@@ -74,6 +83,11 @@ class Criterion:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def mask_encrypted_content(text: str) -> str:
+    """Hide opaque provider values in the scan view of a log."""
+    return _ENCRYPTED_CONTENT_RE.sub(r"\g<prefix><opaque>\g<value_quote>", text)
 
 
 def find_latest_run(results_dir: Path) -> Path | None:
@@ -187,7 +201,7 @@ def load_log_lines_in_window(
             # Allow a date roll: pick the date that puts ts closest to center.
             for cand in (ts, ts - _dt.timedelta(days=1), ts + _dt.timedelta(days=1)):
                 if lo <= cand <= hi:
-                    out.append((i, line.rstrip("\n")))
+                    out.append((i, mask_encrypted_content(line.rstrip("\n"))))
                     break
     return out
 
@@ -279,7 +293,7 @@ def evaluate(
             txt = log_in_run.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        if TRACEBACK_RE.search(txt):
+        if TRACEBACK_RE.search(mask_encrypted_content(txt)):
             extra_tb_files.append(str(log_in_run.relative_to(run_dir)))
     total_tb = len(log_tb) + len(extra_tb_files)
     detail4 = (

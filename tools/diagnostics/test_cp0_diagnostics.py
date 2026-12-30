@@ -465,6 +465,28 @@ def test_claim_12_production_tool_cases_pass():
     assert "All 5 cases passed: True" in res.observed_behavior
 
 
+def test_claim_12_extraction_requires_generated_guard(tmp_path, monkeypatch):
+    import ast
+    import json
+
+    source = REPO_ROOT / "IntelligentDataDetective_beta_v5_patched.ipynb"
+    notebook = json.loads(source.read_bytes())
+    lines = "".join(notebook["cells"][32]["source"]).splitlines(keepends=True)
+    guard = next(
+        node for node in ast.parse("".join(lines)).body
+        if isinstance(node, ast.FunctionDef) and node.name == "_cp5_refuse_dynamic_tool"
+    )
+    del lines[guard.lineno - 1:guard.end_lineno]
+    notebook["cells"][32]["source"] = lines
+    (tmp_path / source.name).write_text(json.dumps(notebook), encoding="utf-8")
+    monkeypatch.setattr(reproduce_drift, "REPO_ROOT", tmp_path)
+
+    tool, error = reproduce_drift._extract_production_delete_rows_tool(None)
+    assert tool is None
+    assert "_cp5_refuse_dynamic_tool" in error
+    assert probe_claim_12().classification == "BLOCKED"
+
+
 def test_claim_12_extracted_tool_uses_active_registry(tmp_path, monkeypatch):
     """Decorated validation and the generated body must follow the same override."""
     import idd_core

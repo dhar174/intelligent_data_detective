@@ -244,7 +244,7 @@ def test_sdk_and_langchain_clients_use_guard_and_cannot_retry(tmp_path, monkeypa
     from openai._base_client import AsyncAPIClient, SyncAPIClient
     from tavily import TavilyClient
 
-    for cls in (AsyncAPIClient, SyncAPIClient, OpenAIEmbeddings, TavilyClient):
+    for cls in (AsyncAPIClient, SyncAPIClient, ChatOpenAI, OpenAIEmbeddings, TavilyClient):
         monkeypatch.setattr(cls, "__init__", cls.__init__)
 
     ledger = budget.Ledger(tmp_path / "budget.json")

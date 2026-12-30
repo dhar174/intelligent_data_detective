@@ -1,0 +1,71 @@
+# CP5 Dell reconciliation for issue #165
+
+[Issue #165](https://github.com/dhar174/intelligent_data_detective/issues/165) remains open. This branch combines the reviewed Dell implementation with current main and restores offline verification. The two live runs remain historical evidence for their exact revision only. See [the historical proof report](runs/cp5-6855379/README.md) and its [sanitized receipts](runs/cp5-6855379/receipts.md).
+
+## Revisions and preserved work
+
+- Exact main fetched before reconciliation is 3133d1d9ba80593a5ea7c36f2cf75d1012d51696. It includes merged [#225](https://github.com/dhar174/intelligent_data_detective/pull/225), [#226](https://github.com/dhar174/intelligent_data_detective/pull/226), and [#227](https://github.com/dhar174/intelligent_data_detective/pull/227), plus the security-policy changes.
+- Dell live proof is 685537951665a0fbc18f4c3c1247d43a603c06f6 with tree ffd3e137df72f5e5d7b57bda0471589f85bd7b17. Its local tag and detached source snapshot were verified and preserved.
+- The common ancestor is f73b46ed4a9be1a734226e6236a69da9aa68ab14. Ancestry, remote reachability, git cherry and range-diff identify six Dell commits whose patches are absent from current main and other fetched remote branches. The port keeps the current main tree and applies only the Dell deltas. The notebook was regenerated from the patched transformation.
+
+### Dell audit disposition before changes
+
+| Classification | Items | Disposition |
+| --- | --- | --- |
+| Already merged | Local main at f73b46e, model-migration ref at f1bd37a and budget-guard ref at 01d8e99 | All reachable from main through #226. Preserve these refs. |
+| Covered by existing PR | Separate #167 checkout at 24a81ff and its local main at 0ff2677 | Main already contains the head of #227. The checkout belongs to that separate task and remains untouched. No open PR covers the six Dell commits. |
+| Committed locally, unpublished before reconciliation | The checked-out Dell branch at 6855379 and six commits efc2177, a013799, 71da4c9, 6cb4da2, a12585c and 6855379 | Port the needed sources and tests onto current main. Preserve the original branch and both local proof tags. |
+| Uncommitted regression work | Detached scanner-diag scratch checkout at 6855379 with only idd_proof.py modified | Reproduce the local import correction in the new branch and leave the scratch worktree intact. |
+| Sanitized evidence | Two untracked Markdown drafts under docs/evidence/runs/cp5-6855379 in the original checkout | Copy and verify a sanitized version on the new branch. Keep the original drafts intact. |
+| Restricted historical evidence | Campaign and attempt directories, raw console and notebooks, checkpoint databases, provider payloads, and private replay and budget logs | Preserve read-only. Publish only selected metadata, file hashes, outcomes and review findings. |
+| Historical or superseded | Detached snapshots source-v2, source-f73b46e, source-f1bd37a, source-1311c09, source-29e94cc, source-fef4c44 and source-b31b6de | Exact historical source snapshots for work now reachable from main. Keep local. |
+| Proof-line snapshots | Detached source-efc2177, source-a013799, source-71da4c9, source-6cb4da2, source-a12585c and source-6855379 | These preserve the six unpublished source trees and attempts. Keep local. |
+| Prior offline audit worktrees | Its separate main-source at 3133d1d and detached graph-src and pin-src at 6855379 | Audited clean. Keep local, along with the disposable SQLite-absent environment. |
+| Unrelated or deferred | PR #129 and the other open PRs, prior presentation snapshots, ignored caches, and scratch diagnostic artifacts | Preserve. The committed classroom packet remains as merged in #226. |
+
+The primary repo originally registered one worktree. It held the two untracked evidence drafts and had no staged changes, unstaged tracked changes, stash or separate backup refs. The nested historical clones were inventoried separately. Their local source refs point to the corresponding snapshots in the table. The prior audit clone also holds its private main comparison ref. The new implementation worktree is independent of those historical directories. Neither the separate #167 checkout nor the open PRs showed a competing reconciliation. The GitHub run list showed no queued or running work for this reconciliation at preflight.
+
+## Runtime inventory comparison
+
+The table uses SHA-256 of committed LF blobs for main and the proof pin, and LF-normalized bytes for the candidate worktree. Both base revisions define the same 17-file proof inventory. The ten other entries, including the validator for artifact quality, memory configuration, fixture and unchanged canonical sources, match all three trees. The candidate reproduces the Dell notebook exactly after LF normalization. Its raw notebook SHA-256 on Dell was 5b50c8b3fbad4e9362593d3e0a8aa3a2804294f1a35568b4c68c0a38d19ae2cc across two regenerations.
+
+| Runtime path | Main SHA-256 | Proof SHA-256 | Candidate SHA-256 | Dell origin | Behavior and disposition |
+| --- | --- | --- | --- | --- | --- |
+| IntelligentDataDetective_beta_v5_patched.ipynb | 0591ed6b9cb95e94100ef7d7312d1394a52ae5016990e4f300f0065b72887e7d | 3928e03bbe721f6630c347874676b274609a55500038d8297ec481a469f34861 | 3928e03bbe721f6630c347874676b274609a55500038d8297ec481a469f34861 | efc2177, 71da4c9, 6cb4da2, a12585c | Generated startup and plotting behavior. Regenerated from the active patcher. |
+| _patch_notebook.py | 971caa2bd0c3c039e6bbbbf8948b36c0ca06e552179bbaec8ef895cab7c8b18d | 42a65eeaa1be47538134af3dbddf044597383fa8f84fdb3b1f993fda83db408a | 42a65eeaa1be47538134af3dbddf044597383fa8f84fdb3b1f993fda83db408a | efc2177, 71da4c9, 6cb4da2, a12585c | Shell-free metadata and strict retail/sample chart plans. Port Dell transformation. |
+| idd_manifest.json | f1482aeb1fdbccf1d75a3b03d4d7bd873597aa41376c944dbce332313e1bb00d | 262de1cd36640dc9cfab32c73ae28881d25fbb2b0aea8bc3e586ee059b45bc6e | 262de1cd36640dc9cfab32c73ae28881d25fbb2b0aea8bc3e586ee059b45bc6e | a12585c | Canonical digest for the count bar. Port and verify all seven modules. |
+| idd_proof.py | 0d8ffdfe622881017eaffe64b6e5d8277c67f910c3a9f777ed56b800a8474445 | dc2ef6b4849614623fc36e1210c28d628d67e491228d4fbf2acd6c9b014b8dcd | 49d3ba56b7e90de477eabf37bb0178d303c5809f94c89fed20393f762b630a61 | 6855379 | Full-log masking for opaque fields. Port and defer import until validation. |
+| idd_proof_budget.py | 979d1681d7fe0ffd8e89a522d567adb495754c49fc168e1304ce1c77d69fbd40 | b5aa03150071c6e2e7a750aa06807d1fe7b2513a1765edee335178237fa78c29 | b5aa03150071c6e2e7a750aa06807d1fe7b2513a1765edee335178237fa78c29 | a013799 | SDK initialization under the strict kernel boundary. Port startup compatibility with budgets and policy unchanged. |
+| validate_run.py | e3bb09ea244e67b3d131c61d0aded09eeb27e2c9467c0f583f24154fe6c13276 | 002ca50fd9de1e3c2eca4a68e6a448733ad50768142ad394ec9ff0da3f197bc6 | 002ca50fd9de1e3c2eca4a68e6a448733ad50768142ad394ec9ff0da3f197bc6 | 6855379 | Mask only opaque field values while checking surrounding text. Port with score and marker criteria intact. |
+| idd_tools.py | a5398c272f8cb7e2fb2f3154073f96d3a3164aa932e8ec33d4128525dc2c544c | a43d01c5daf280555d699c8665d1c0be152375d3e1f037e762e09ed850ba955a | a43d01c5daf280555d699c8665d1c0be152375d3e1f037e762e09ed850ba955a | a12585c | Canonical categorical count-bar renderer and artifact routing. Port. |
+
+Zero-based notebook cells 13, 32, 44 and 57 are the only source changes from main. All seven manifest digests were verified. The original source notebook, model identifiers and settings, request limits and acceptance thresholds were preserved. PR #227 and the security policy have no changed paths in this branch.
+
+## Failure isolation and corrections
+
+- **Synthetic observer.** Current main passed the focused synthetic-success test. The Dell pin reproduced REQUIRED_OBSERVATION_UNAVAILABLE at identity. Its minimal kernel workspace contains idd_proof.py but does not stage validate_run.py. The scanner import moved into run_validators, when validation is actually needed. The full production staging inventory still requires both validator scripts. Regression cases cover the minimal observer, a missing staged validator, unexpected exceptions, actual validator rejection of incomplete output, and retained recovery/final-hop/path-normalization detections alongside count-bar and opaque-field output.
+- **Claim 12 diagnostic.** Selecting claim 12 reproduced five failures and four passes on each baseline. The failed cases were the production deletion cases, active-registry test, and registry-restoration cases for success, missing accessor and exception after write. The AST extractor staged the generated deletion body and canonical registry accessor but omitted the generated _cp5_refuse_dynamic_tool function and its _cp5_budget_policy binding. The probe now stages both actual nodes and reports BLOCKED if they are absent. This repairs the offline loader while the generated production guard remains unchanged.
+- **Historical artifact replay.** The candidate validator scripts replayed both saved report directories and exact paired logs on Dell at 12/12 and 9/9 with clear complete log scans. The original files, hashes and mtimes stayed unchanged. These are offline rechecks of saved evidence.
+
+## Verification
+
+Focused verification passed 144 tests with three Windows symlink skips. This run overlaps the complete gates and is not added to their totals. Notebook integrity, full local gate results, exact-head hosted checks and independent review are recorded separately from the historic live evidence.
+
+All listed Dell gates ran without provider credentials on Windows with Python 3.12.10. The initial full smoke run timed out in the visualization fan-in cell at 120 seconds. The same test passed in isolation after the broad suite, with its source and timeout unchanged. Both results are retained. The kernel gate enabled the existing Dell kernelspec. The genuine SQLite-absent rerun used a separate copied environment and was counted as a second dependency mode for one existing test. The broad no-key selection excludes credentialed trajectory tests.
+
+| Gate and command | Exit | Observed result |
+| --- | ---: | --- |
+| `python validate_notebook_integrity.py IntelligentDataDetective_beta_v5_patched.ipynb` | 0 | 99 compiled cells. |
+| `python -m pytest -q -rs test_error_handling_framework.py` | 0 | 16 passed, 1 warning in 1.41s |
+| `python -m pytest -q -rs tests/smoke` | 1 | 1 failed, 66 passed in 823.25s (0:13:43) |
+| `python -m pytest -q -rs tests/smoke/test_proof_runner_kernel.py::test_cp5_visualization_fanin_and_reporting_in_real_kernel` | 0 | 1 passed in 240.38s (0:04:00) |
+| `python -m pytest -q -rs tests/unit tests/integration and root test_*.py except the separate mandatory file` | 0 | 1552 passed, 14 skipped, 59 warnings in 557.60s (0:09:17) |
+| `python -m pytest -q -rs tools/diagnostics/test_cp0_diagnostics.py` | 0 | 55 passed in 8.04s |
+| `python validate_graph.py --notebook IntelligentDataDetective_beta_v5_patched.ipynb` | 0 | Graph compiled and reported 70 State fields. See the real-kernel topology checks. |
+| `IDD_EXPECT_SQLITE_UNINSTALLED=1 python -m pytest -q -rs tests/smoke/test_real_kernel_notebook.py -k sqlite_absent` | 0 | 1 passed, 26 deselected in 42.96s |
+
+The mandatory, broad, smoke and diagnostic suites account for 1,690 distinct passing tests. The focused runs and the second SQLite dependency mode overlap that count. Broad-suite skip categories were 5 Windows symlink, 6 POSIX permission/ownership, 2 optional PyArrow, 1 historical Run 88. The change in totals from the Dell proof baseline includes the #227 benchmark and the new proof and diagnostic regressions.
+
+## Formal acceptance boundary
+
+The historical tests show that both datasets completed on the Dell proof revision and independently met the functional and artifact bars. This branch still needs exact-HEAD review, owner approval, and an approved main revision with applicable no-key evidence. Under #165 as written, a fresh separately authorized two-run qualification on the exact accepted main SHA is required. Provider billing from the earlier campaign remains unreconciled. The reported figures are conservative local estimates. No paid execution or provider credential lookup was performed for this reconciliation.

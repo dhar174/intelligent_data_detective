@@ -1058,6 +1058,9 @@ def associate_outputs(workspace, observations, evidence_directory=None, *, execu
 
 def run_validators(workspace, run_dir, evidence, *, expected_python):
     """Run both validators with the attested kernel's interpreter path."""
+    # Kernel observers import this module without the validation scripts.
+    from validate_run import mask_encrypted_content
+
     log = workspace / "notebook_run_log.txt"
     before = run_dir.stat().st_mtime_ns
     evidence.data["run_directory_mtime_ns"] = before
@@ -1128,7 +1131,7 @@ def run_validators(workspace, run_dir, evidence, *, expected_python):
     console = (evidence.directory / "console.log").read_text(encoding="utf-8")
     hits = re.findall(
         r"Traceback|RECOVERY|W2-BA-finalhop|W4-|failed_native|path_normalized_missing|GraphRecursionError",
-        log.read_text(encoding="utf-8") + console,
+        mask_encrypted_content(log.read_text(encoding="utf-8") + "\n" + console),
     )
     evidence.data["complete_log_scan"] = {
         "matched_markers": sorted(set(hits)),
