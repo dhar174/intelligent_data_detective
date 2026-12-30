@@ -1062,8 +1062,19 @@ def _validated_scan_receipt(stdout):
         "Traceback", "RECOVERY", "W2-BA-finalhop", "W4-", "failed_native",
         "path_normalized_missing", "GraphRecursionError",
     }
+    def unique_keys(pairs):
+        record = dict(pairs)
+        if len(record) != len(pairs):
+            raise ValueError("duplicate validator receipt key")
+        return record
+
+    def reject_constant(_value):
+        raise ValueError("invalid JSON constant in validator receipt")
+
     try:
-        scan = json.loads(stdout)["complete_log_scan"]
+        scan = json.loads(
+            stdout, object_pairs_hook=unique_keys, parse_constant=reject_constant
+        )["complete_log_scan"]
     except (ValueError, TypeError, KeyError):
         return unavailable
     if not isinstance(scan, dict) or scan.keys() != {"status", "matched_markers"}:

@@ -139,6 +139,10 @@ def _mask_reasoning_line(line: str) -> str:
             starts.append(token.start())
         elif token[0] == "}" and starts:
             start = starts.pop()
+            # A reasoning-shaped payload nested in another mapping may be
+            # quoted diagnostic data, including the body of an error record.
+            if starts:
+                continue
             fragment = line[start:token.end()]
             if "encrypted_content" in fragment:
                 span = _reasoning_value_span(fragment)

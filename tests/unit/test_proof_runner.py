@@ -251,6 +251,18 @@ def test_opaque_reasoning_value_masks_only_its_value(tmp_path, encoding):
         (f" {{'type': 'error', 'id': 'rs_fixture', 'encrypted_content': '{REASONING_BLOB}'}}", "", ["W4-"]),
         (" {'type': 'reasoning', 'id': 'rs_fixture', 'encrypted_content': 'RECOVERY'}", "", ["RECOVERY"]),
         (f" {{'encrypted_content': '{REASONING_BLOB}'}}", "", ["W4-"]),
+        (
+            " " + repr({
+                "type": "error",
+                "message": {
+                    "id": "rs_fixture",
+                    "type": "reasoning",
+                    "encrypted_content": REASONING_BLOB,
+                },
+            }),
+            "",
+            ["W4-"],
+        ),
         (f" {{'type': 'reasoning', 'type': 'error', 'id': 'rs_fixture', 'encrypted_content': '{REASONING_BLOB}'}}", "", ["W4-"]),
         (f" {{'type': 'reasoning', 'id': 'rs_fixture', 'encrypted_content': '{REASONING_BLOB}', 'message': 'RECOVERY'}}", "", ["RECOVERY"]),
     ],
@@ -340,6 +352,10 @@ def test_mutated_validator_snapshot_is_rejected_before_scanning(associated_attem
     b'{}',
     b'{"complete_log_scan":{"status":"CLEAR","matched_markers":["W4-"]}}',
     b'{"complete_log_scan":{"status":"FAILED","matched_markers":["unknown"]}}',
+    b'{"complete_log_scan":{"status":"FAILED","status":"CLEAR","matched_markers":[]}}',
+    b'{"complete_log_scan":{"status":"FAILED","matched_markers":["W4-"]},'
+    b'"complete_log_scan":{"status":"CLEAR","matched_markers":[]}}',
+    b'{"other":NaN,"complete_log_scan":{"status":"CLEAR","matched_markers":[]}}',
 ])
 def test_unusable_validator_scan_receipt_cannot_pass(
     associated_attempt, monkeypatch, invalid
