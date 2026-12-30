@@ -32,6 +32,7 @@ CANONICAL = (
     "idd_graph",
     "idd_core",
 )
+PROOF_VALIDATOR_FILES = ("validate_run.py", "validate_artifact_quality.py")
 SOURCE_FILES = (
     NOTEBOOK,
     "_patch_notebook.py",
@@ -39,8 +40,7 @@ SOURCE_FILES = (
     "run_notebook_live.py",
     "idd_proof.py",
     "idd_proof_budget.py",
-    "validate_run.py",
-    "validate_artifact_quality.py",
+    *PROOF_VALIDATOR_FILES,
     "memory_config.yaml",
     "tests/trajectory/fixtures/sample_dirty.csv",
 ) + tuple(name + ".py" for name in CANONICAL)
@@ -1119,7 +1119,9 @@ def _validated_scan_receipt(stdout):
 
 def run_validators(workspace, run_dir, evidence, *, expected_python):
     """Run the staged validators with the attested kernel's interpreter."""
-    inventory = evidence.data.get("sources", {})
+    inventory = evidence.data.get("sources")
+    if not isinstance(inventory, dict) or not all(name in inventory for name in PROOF_VALIDATOR_FILES):
+        raise ProofError("VALIDATOR_SNAPSHOT_MISSING")
     verify_snapshot(workspace, inventory)
     log = workspace / "notebook_run_log.txt"
     before = run_dir.stat().st_mtime_ns

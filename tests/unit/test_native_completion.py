@@ -4975,3 +4975,58 @@ def test_cleaner_tool_serialization_releases_after_native_exception(tmp_path):
     assert registry.get_dataframe("retail-fixture")["value"].tolist() == [1.0, 2.0, 3.0]
     assert result["cleaning_metadata"] == cleaner_result()
     assert result["data_cleaning_complete"] is True
+
+
+def test_count_bar_canonical_order_and_facade(tmp_path, monkeypatch):
+    import idd_core
+    from idd_tools import render_count_bar
+    from idd_registry import override_global_registry
+    from tests.unit.test_figure_provenance import plot_namespace
+
+    ns = plot_namespace(tmp_path, monkeypatch)
+    registry = ns["get_global_df_registry"]()
+    registry.register_dataframe(ns["pd"].DataFrame({"category": list("ABC")}), "items")
+    with override_global_registry(registry):
+        for order in ("ABC", [["A"], "B", "C"], {"A": 1, "B": 2, "C": 3}):
+            artifact = render_count_bar("items", "category", runtime=ns["RUNTIME"], order=order)
+            assert artifact["status"] == "error"
+            assert "Order must include every observed category" in artifact["reason"]
+            assert "image_path" not in artifact
+        valid = render_count_bar("items", "category", runtime=ns["RUNTIME"], order=("C", "B", "A"))
+    assert valid["categories"] == ["C", "B", "A"]
+    assert valid["counts"] == [1, 1, 1]
+    assert idd_core.render_count_bar is render_count_bar
+    assert "render_count_bar" in idd_core.__all__
+
+
+def test_visible_bar_metadata_is_optional(tmp_path, monkeypatch):
+    from tests.unit.test_figure_provenance import plot_namespace
+
+    ns = plot_namespace(tmp_path, monkeypatch)
+    image = tmp_path / "bar.png"
+    Image.new("RGB", (8, 8)).save(image)
+    artifact = {"image_path": str(image), "plot_type": "bar", "title": "Category counts"}
+    result = ns["_cp5_visible_plot_result"]("saved", artifact)
+    assert json.loads(result) == {"message": "saved", **artifact}
+
+
+@pytest.mark.parametrize(("kind", "bins"), [
+    ("scatter", 16), ("box", 16), ("histogram", None),
+    ("histogram", 0), ("histogram", -1), ("histogram", "auto"),
+])
+def test_strict_retail_revision_rejects_unsupported_bins(kind, bins):
+    ns = {"sample_choice": "retail_orders", "_cp5_budget_boundary_active": lambda: True}
+    execute_definitions(ns, 57, {"_cp5_analyst_plot_plan", "_cp5_analyst_check_plot_plan"})
+    plan = ns["_cp5_analyst_plot_plan"]()
+    defaults = dict(x=None, y=None, bins=None, hue=None, agg=None, query=None,
+                    limit=None, description=None)
+    specs = [
+        idd_state.VizSpec(**FLAGS, df_id="retail_orders", viz_type=key, viz_id=key,
+                          **{**defaults, **fields})
+        for key, fields in plan.items()
+    ]
+    revised = [s.model_copy(update={"bins": 12}) if s.viz_type == "histogram" else s for s in specs]
+    ns["_cp5_analyst_check_plot_plan"](revised, True)
+    invalid = [s.model_copy(update={"bins": bins}) if s.viz_type == kind else s for s in specs]
+    with pytest.raises(ValueError, match="unsupported strict retail"):
+        ns["_cp5_analyst_check_plot_plan"](invalid, True)

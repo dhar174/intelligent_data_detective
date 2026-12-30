@@ -49,8 +49,9 @@ TRACEBACK_RE = re.compile(r"Traceback")
 FINAL_RE = re.compile(r"\bFINAL\b")
 FINAL_FLAGS_RE = re.compile(r"viz=True\s+report=True")
 
-# Tokenize strings as a unit so their braces cannot change object boundaries.
-_DICT_TOKEN = re.compile(r"""'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|[{}]""")
+# Only use this pattern inside a mapping. A bare quote means the literal
+# was incomplete and the rest of the line must remain visible to the scanner.
+_DICT_TOKEN = re.compile(r"""'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|[{}'"]""")
 _OPAQUE_REASONING_TOKEN = re.compile(r"[A-Za-z0-9_+/-]{64,}={0,2}")
 _REASONING_ID = re.compile(r"rs_[A-Za-z0-9_]+")
 PROOF_MARKER_RE = re.compile(
@@ -132,23 +133,34 @@ def _reasoning_value_span(fragment: str) -> tuple[int, int] | None:
 def _mask_reasoning_line(line: str) -> str:
     if "encrypted_content" not in line:
         return line
-    starts = []
     spans = []
-    for token in _DICT_TOKEN.finditer(line):
+    depth = 0
+    position = 0
+    while position < len(line):
+        if not depth:
+            start = line.find("{", position)
+            if start < 0:
+                break
+            depth = 1
+            position = start + 1
+            continue
+
+        token = _DICT_TOKEN.search(line, position)
+        if token is None or token[0] in ("'", '"'):
+            break
+        position = token.end()
         if token[0] == "{":
-            starts.append(token.start())
-        elif token[0] == "}" and starts:
-            start = starts.pop()
-            # A reasoning-shaped payload nested in another mapping may be
-            # quoted diagnostic data, including the body of an error record.
-            if starts:
-                continue
-            fragment = line[start:token.end()]
-            if "encrypted_content" in fragment:
-                span = _reasoning_value_span(fragment)
-                if span is not None:
-                    spans.append((start + span[0], start + span[1]))
-    for left, right in sorted(spans, reverse=True):
+            depth += 1
+        elif token[0] == "}":
+            depth -= 1
+            # Nested reasoning-shaped data in an error mapping stays visible.
+            if not depth:
+                fragment = line[start:position]
+                if "encrypted_content" in fragment:
+                    span = _reasoning_value_span(fragment)
+                    if span is not None:
+                        spans.append((start + span[0], start + span[1]))
+    for left, right in reversed(spans):
         line = line[:left + 1] + "<opaque>" + line[right - 1:]
     return line
 
@@ -237,11 +249,9 @@ def find_figures(run_dir: Path) -> list[Path]:
 
 
 def slug_of(filename: str) -> str:
-    """Strip trailing 8-hex hash (and extension) so cosmetic-hash variants of
-    the same image collapse to a single slug."""
+    """Collapse variants with a legacy 8-hex suffix or a full UUID suffix."""
     stem = Path(filename).stem
-    # Trailing __HEX (8) or _HEX (8).
-    return re.sub(r"_{1,2}[0-9a-fA-F]{8}$", "", stem).lower()
+    return re.sub(r"_{1,2}(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8})$", "", stem).lower()
 
 
 def sha256_file(path: Path) -> str:

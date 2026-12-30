@@ -209,3 +209,24 @@ def test_w14_patched_notebook_is_committed_and_marked():
     assert "W14G-FW-DEFERRED-VIZ" in source
     assert "W14H-VIZ-JOIN-UNION" in source
     assert "retail_orders" in source
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_reasoning_mask_with_prose_apostrophe(nested):
+    opaque = "Ab9_" * 18 + "W4-opaque=="
+    reasoning = {"id": "rs_fixture", "type": "reasoning", "encrypted_content": opaque}
+    record = {"type": "error", "msg": "it's {quoted}", "body": reasoning} if nested else reasoning
+    line = f"12:34:56 couldn't parse {record!r}"
+    expected = line if nested else line.replace(opaque, "<opaque>")
+    assert vr.mask_encrypted_content(line) == expected
+    assert bool(vr.PROOF_MARKER_RE.search(expected)) is nested
+
+
+def test_c9_collapses_count_bars_with_distinct_uuids_and_contents(tmp_path):
+    figs = tmp_path / "figures"
+    figs.mkdir()
+    for digit in ("a", "b", "c"):
+        _make_png(figs / f"count_bar__{digit * 32}.png", digit.encode())
+    assert vr.slug_of("count_bar__0123456789ABCDEF0123456789ABCDEF.png") == "count_bar"
+    criteria = vr.evaluate(tmp_path, LOG, window_min=10**6)
+    assert not next(c for c in criteria if c.id == 9).pass_

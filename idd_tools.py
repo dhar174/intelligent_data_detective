@@ -267,7 +267,7 @@ def render_count_bar(
     column: str,
     *,
     runtime: Any,
-    order: Optional[list[str]] = None,
+    order: list[str] | tuple[str, ...] | None = None,
     show_counts: bool = True,
     title: Optional[str] = None,
     x_label: Optional[str] = None,
@@ -302,9 +302,17 @@ def render_count_bar(
     observed = frequencies[frequencies > 0].to_dict()
     if not 1 <= len(observed) <= 20:
         return invalid("Choose a column with 1 to 20 observed categories.")
-    labels = sorted(observed) if order is None else order
-    if len(labels) != len(observed) or set(labels) != set(observed):
+    if order is None:
+        labels = sorted(observed)
+    elif (
+        not isinstance(order, (list, tuple))
+        or len(order) != len(observed)
+        or not all(isinstance(label, str) for label in order)
+        or set(order) != set(observed)
+    ):
         return invalid("Order must include every observed category exactly once.")
+    else:
+        labels = list(order)
     title = f"Counts by {column}" if title is None else title
     x_label = column if x_label is None else x_label
     if not all(label_ok(text, 80) for text in (title, x_label, y_label)):

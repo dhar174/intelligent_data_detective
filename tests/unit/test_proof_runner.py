@@ -317,14 +317,25 @@ def test_complete_log_scan_masks_opaque_values_but_stops_on_recovery(
     assert pipeline.read_text(encoding="utf-8") == pipeline_text
 
 
-def test_real_validators_reject_incomplete_run(associated_attempt):
-    import shutil
+def stage_validator_snapshot(proof, workspace, evidence):
+    for name in proof.PROOF_VALIDATOR_FILES:
+        source = Path(proof.__file__).with_name(name)
+        (workspace / name).write_bytes(source.read_bytes())
+    record_validator_snapshot(proof, workspace, evidence)
 
+
+def record_validator_snapshot(proof, workspace, evidence):
+    evidence.data["sources"] = {
+        name: proof.hashes((workspace / name).read_bytes())
+        for name in proof.PROOF_VALIDATOR_FILES
+    }
+
+
+def test_real_validators_reject_incomplete_run(associated_attempt):
     proof, workspace, directory, _, run, _ = associated_attempt
     evidence = proof.Evidence(directory, "synthetic-no-key")
     evidence.data["scenario"] = "sample_dirty"
-    for name in ("validate_run.py", "validate_artifact_quality.py"):
-        shutil.copyfile(Path(proof.__file__).with_name(name), workspace / name)
+    stage_validator_snapshot(proof, workspace, evidence)
 
     assert not proof.run_validators(
         workspace, run, evidence, expected_python=sys.executable
@@ -339,15 +350,10 @@ def test_real_validators_reject_incomplete_run(associated_attempt):
 def test_scan_uses_frozen_validator_even_with_a_shadow_module(
     associated_attempt, monkeypatch
 ):
-    import shutil
-
     proof, workspace, directory, _, run, _ = associated_attempt
     evidence = proof.Evidence(directory, "synthetic-no-key")
     evidence.data["scenario"] = "sample_dirty"
-    evidence.data["sources"] = {}
-    for name in ("validate_run.py", "validate_artifact_quality.py"):
-        staged = shutil.copyfile(Path(proof.__file__).with_name(name), workspace / name)
-        evidence.data["sources"][name] = proof.hashes(Path(staged).read_bytes())
+    stage_validator_snapshot(proof, workspace, evidence)
     (directory / "console.log").write_text("real [W4-NORECOV] marker", encoding="utf-8")
     monkeypatch.setitem(
         sys.modules, "validate_run", SimpleNamespace(mask_encrypted_content=lambda _: "")
@@ -365,7 +371,7 @@ def test_mutated_validator_snapshot_is_rejected_before_scanning(associated_attem
     proof, workspace, directory, _, run, _ = associated_attempt
     evidence = proof.Evidence(directory, "synthetic-no-key")
     evidence.data["scenario"] = "sample_dirty"
-    evidence.data["sources"] = {"validate_run.py": proof.hashes(b"frozen source")}
+    stage_validator_snapshot(proof, workspace, evidence)
     (workspace / "validate_run.py").write_bytes(b"changed source")
 
     with pytest.raises(proof.ProofError, match="SOURCE_SNAPSHOT_MUTATED"):
@@ -390,6 +396,7 @@ def test_unusable_validator_scan_receipt_cannot_pass(
     proof, workspace, directory, _, run, _ = associated_attempt
     evidence = proof.Evidence(directory, "synthetic-no-key")
     evidence.data["scenario"] = "sample_dirty"
+    stage_validator_snapshot(proof, workspace, evidence)
     monkeypatch.setattr(
         proof.subprocess, "run",
         lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout=invalid, stderr=b""),
@@ -414,6 +421,7 @@ def test_unexpected_validator_exception_propagates(associated_attempt, monkeypat
     proof, workspace, directory, _, run, _ = associated_attempt
     evidence = proof.Evidence(directory, "synthetic-no-key")
     evidence.data["scenario"] = "sample_dirty"
+    stage_validator_snapshot(proof, workspace, evidence)
 
     def unexpected(*args, **kwargs):
         raise RuntimeError("controlled validator failure")
@@ -442,6 +450,7 @@ def test_both_validator_failures_are_recorded_without_touching_mtime(tmp_path):
         )
     evidence = proof.Evidence(evidence_dir, "synthetic-no-key")
     evidence.data["scenario"] = "sample_dirty"
+    record_validator_snapshot(proof, workspace, evidence)
     (evidence_dir / "console.log").write_text("synthetic")
     before = run.stat().st_mtime_ns
     assert (
@@ -869,6 +878,7 @@ def test_validator_timeout_still_records_both_attempted_results(
     proof, workspace, directory, _, run, _ = associated_attempt
     evidence = proof.Evidence(directory, "synthetic-no-key")
     evidence.data["scenario"] = "sample_dirty"
+    stage_validator_snapshot(proof, workspace, evidence)
     calls = []
 
     def invoke(command, **kwargs):
@@ -887,3 +897,18 @@ def test_validator_timeout_still_records_both_attempted_results(
     assert len(calls) == 2
     assert evidence.data["validators"][0]["status"] == "TIMEOUT"
     assert evidence.data["validators"][0]["exit_code"] is None
+
+
+@pytest.mark.parametrize("inventory", [None, {}, [], {"validate_run.py": {}}])
+def test_validators_require_both_snapshots(associated_attempt, monkeypatch, inventory):
+    proof, workspace, directory, _, run, _ = associated_attempt
+    evidence = proof.Evidence(directory, "synthetic-no-key")
+    evidence.data["scenario"] = "sample_dirty"
+    if inventory is not None:
+        evidence.data["sources"] = inventory
+    monkeypatch.setattr(proof.subprocess, "run", lambda *a, **kw: pytest.fail("validator launched"))
+
+    with pytest.raises(proof.ProofError, match="VALIDATOR_SNAPSHOT_MISSING"):
+        proof.run_validators(workspace, run, evidence, expected_python=sys.executable)
+    assert evidence.data["automatic_validation"] == "NOT_REACHED"
+    assert evidence.data["cp5_pass"] is False

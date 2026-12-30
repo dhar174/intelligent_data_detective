@@ -1611,9 +1611,14 @@ def _cp5_analyst_check_plot_plan(specs, revision):
         required = plan[spec.viz_type]
         fields = ("title", "style", "columns", "x", "y", "agg", "query", "limit", "hue")
         exact = not revision or scenario == "sample_dirty"
+        expected_bins = required.get("bins")
+        bins_valid = (
+            spec.bins == expected_bins if exact or expected_bins is None
+            else type(spec.bins) is int and spec.bins > 0
+        )
         if (spec.df_id != scenario or any(getattr(spec, key) != required.get(key) for key in fields)
-                or (exact and (spec.bins != required.get("bins")
-                               or spec.viz_instructions.strip() != required["viz_instructions"]))):
+                or not bins_valid
+                or (exact and spec.viz_instructions.strip() != required["viz_instructions"])):
             raise ValueError(f"unsupported strict {label} rendering assignment: {spec.viz_type}")
 
 
@@ -1737,7 +1742,8 @@ def _cp5_analyst_context(state, assignment):
             "title, style and viz_instructions word for word. Set absent fields among x, y, bins, agg, query, "
             "limit, hue to null. Supply unique IDs and concise descriptions without extra requirements. "
             + ("Preserve the required fields on revision. Report unsupported requests as blockers."
-               if sample else "On revision only, adjust instructions or bins to address feedback within plotting_limits.")
+               if sample else "On revision only, adjust instructions or the histogram bin count to address "
+               "feedback within plotting_limits. The histogram bin count must be a positive integer.")
         )
     return _cp5_json.dumps(_payload, ensure_ascii=False, separators=(",", ":"), default=str)
 
@@ -2520,7 +2526,7 @@ def _cp5_visible_plot_result(content, artifact):
     if artifact.get("plot_type") == "bar":
         visible.update({key: artifact[key] for key in (
             "categories", "counts", "title", "x_label", "y_label", "show_counts"
-        )})
+        ) if key in artifact})
     return json.dumps({"message": content, **visible}, default=str)
 """
     source += '''
