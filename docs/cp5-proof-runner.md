@@ -211,7 +211,7 @@ attempt/
 | `provenance`, `association` | Separate integrity and run/log/output association statuses |
 | `files`, `artifacts`, `output_directory` | Exact locations, file hashes and sizes where reached |
 | `validators`, `run_directory_mtime_ns` | Commands, selected log/window, statuses, raw output hashes and original timestamp |
-| `complete_log_scan` | Separate complete console/pipeline marker scan. Quoted opaque `encrypted_content` values are masked only for scanning. Surrounding text and raw evidence are preserved. |
+| `complete_log_scan` | Complete console/pipeline scan computed by the staged validator. Only opaque values in a complete, identifiable reasoning record are masked. A missing or invalid scan receipt blocks acceptance. |
 | `first_failure`, `secondary_failures` | Error class, controlled code, stage, cell index, UTC; raw exception text stays restricted |
 | `kernel_cleanup` | Whether owned kernel context cleanup completed |
 | `artifact_inspection`, `cp5_pass` | Independent review pending; `cp5_pass` always false |
@@ -310,7 +310,10 @@ No `--latest`, pooled artifact scan, timestamp rewriting, or redundant selection
 interface is used. Both results, including nonzero exits, timeouts and launch
 failures, are retained. The run
 directory's original mtime is recorded and checked for change. Complete logs are
-scanned separately from the validator's time window.
+scanned separately from the validator's time window. Proof mode passes the exact
+console path with `--proof-console`. The staged functional validator writes the
+complete scan in its JSON receipt. The runner rechecks the source snapshot and
+requires a valid, clear receipt before automatic checks can complete.
 
 Execution status, provenance/association, automatic checks and human inspection
 remain separate. Exit zero means the selected runner operation completed; it

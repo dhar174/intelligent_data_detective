@@ -15,6 +15,7 @@ Exit code: 0 only if score == 12/12, else 1 (suitable for CI gating).
 from __future__ import annotations
 
 import argparse
+import ast
 import datetime as _dt
 import hashlib
 import json
@@ -48,12 +49,13 @@ TRACEBACK_RE = re.compile(r"Traceback")
 FINAL_RE = re.compile(r"\bFINAL\b")
 FINAL_FLAGS_RE = re.compile(r"viz=True\s+report=True")
 
-# OpenAI reasoning items can be printed as JSON or as a Python dict.
-# Match only a complete, quoted opaque token so adjacent log text stays visible.
-_ENCRYPTED_CONTENT_RE = re.compile(
-    r"""(?P<prefix>(?<!\\)(?P<key_quote>['"])encrypted_content(?P=key_quote)"""
-    r"""[ \t]*:[ \t]*(?P<value_quote>['"]))"""
-    r"""[A-Za-z0-9_+/-]+={0,2}(?P=value_quote)"""
+# Tokenize strings as a unit so their braces cannot change object boundaries.
+_DICT_TOKEN = re.compile(r"""'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|[{}]""")
+_OPAQUE_REASONING_TOKEN = re.compile(r"[A-Za-z0-9_+/-]{64,}={0,2}")
+_REASONING_ID = re.compile(r"rs_[A-Za-z0-9_]+")
+PROOF_MARKER_RE = re.compile(
+    r"Traceback|RECOVERY|W2-BA-finalhop|W4-|failed_native|"
+    r"path_normalized_missing|GraphRecursionError"
 )
 
 
@@ -85,9 +87,78 @@ class Criterion:
 # ---------------------------------------------------------------------------
 
 
+def _reasoning_value_span(fragment: str) -> tuple[int, int] | None:
+    """Find a direct opaque value in one complete provider reasoning object."""
+    try:
+        node = ast.parse(fragment, mode="eval").body
+    except (SyntaxError, ValueError):
+        return None
+    if not isinstance(node, ast.Dict):
+        return None
+
+    fields = {}
+    for key, value in zip(node.keys, node.values, strict=True):
+        if (
+            not isinstance(key, ast.Constant)
+            or not isinstance(key.value, str)
+            or key.value in fields
+        ):
+            return None
+        fields[key.value] = value
+
+    kind = fields.get("type")
+    identifier = fields.get("id")
+    opaque = fields.get("encrypted_content")
+    if (
+        isinstance(kind, ast.Constant)
+        and kind.value == "reasoning"
+        and isinstance(identifier, ast.Constant)
+        and isinstance(identifier.value, str)
+        and _REASONING_ID.fullmatch(identifier.value)
+        and isinstance(opaque, ast.Constant)
+        and isinstance(opaque.value, str)
+        and _OPAQUE_REASONING_TOKEN.fullmatch(opaque.value)
+    ):
+        encoded = fragment.encode("utf-8")
+        literal = encoded[opaque.col_offset:opaque.end_col_offset]
+        if not re.fullmatch(rb"""(['"])[A-Za-z0-9_+/-]{64,}={0,2}\1""", literal):
+            return None
+        # AST columns are UTF-8 byte offsets, including for non-ASCII log text.
+        left = len(encoded[:opaque.col_offset].decode("utf-8"))
+        return left, left + len(literal)
+    return None
+
+
+def _mask_reasoning_line(line: str) -> str:
+    if "encrypted_content" not in line:
+        return line
+    starts = []
+    spans = []
+    for token in _DICT_TOKEN.finditer(line):
+        if token[0] == "{":
+            starts.append(token.start())
+        elif token[0] == "}" and starts:
+            start = starts.pop()
+            fragment = line[start:token.end()]
+            if "encrypted_content" in fragment:
+                span = _reasoning_value_span(fragment)
+                if span is not None:
+                    spans.append((start + span[0], start + span[1]))
+    for left, right in sorted(spans, reverse=True):
+        line = line[:left + 1] + "<opaque>" + line[right - 1:]
+    return line
+
+
 def mask_encrypted_content(text: str) -> str:
-    """Hide opaque provider values in the scan view of a log."""
-    return _ENCRYPTED_CONTENT_RE.sub(r"\g<prefix><opaque>\g<value_quote>", text)
+    """Mask opaque values in provider reasoning records in the scan view only."""
+    return "".join(_mask_reasoning_line(line) for line in text.splitlines(keepends=True))
+
+
+def scan_proof_logs(pipeline: Path, console: Path) -> dict:
+    """Scan both full logs independently of the functional time window."""
+    text = pipeline.read_text(encoding="utf-8") + "\n" + console.read_text(encoding="utf-8")
+    hits = sorted(set(PROOF_MARKER_RE.findall(mask_encrypted_content(text))))
+    return {"matched_markers": hits, "status": "FAILED" if hits else "CLEAR"}
 
 
 def find_latest_run(results_dir: Path) -> Path | None:
@@ -487,18 +558,19 @@ def render_human(run_dir: Path, crits: list[Criterion]) -> str:
     return "\n".join(lines)
 
 
-def render_json(run_dir: Path, crits: list[Criterion]) -> str:
-    score = sum(1 for c in crits if c.pass_)
-    return json.dumps(
-        {
-            "run": run_dir.name,
-            "path": run_dir.as_posix(),
-            "score": score,
-            "total": len(crits),
-            "criteria": [c.to_dict() for c in crits],
-        },
-        indent=2,
-    )
+def render_json(
+    run_dir: Path, crits: list[Criterion], *, complete_log_scan: dict | None = None
+) -> str:
+    report = {
+        "run": run_dir.name,
+        "path": run_dir.as_posix(),
+        "score": sum(1 for c in crits if c.pass_),
+        "total": len(crits),
+        "criteria": [c.to_dict() for c in crits],
+    }
+    if complete_log_scan is not None:
+        report["complete_log_scan"] = complete_log_scan
+    return json.dumps(report, indent=2)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -533,7 +605,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=DEFAULT_WINDOW_MIN,
         help="Log time-window in minutes around run dir mtime.",
     )
-    return p.parse_args(argv)
+    p.add_argument(
+        "--proof-console",
+        type=Path,
+        help="Include the strict full-log scan in the JSON validator receipt.",
+    )
+    args = p.parse_args(argv)
+    if args.proof_console is not None and not args.as_json:
+        p.error("--proof-console requires --json")
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -556,9 +636,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: not a directory: {run_dir}", file=sys.stderr)
         return 2
 
-    crits = evaluate(run_dir.resolve(), Path(args.log_path), window_min=args.window)
+    pipeline = Path(args.log_path)
+    crits = evaluate(run_dir.resolve(), pipeline, window_min=args.window)
     if args.as_json:
-        print(render_json(run_dir, crits))
+        scan = None
+        if args.proof_console is not None:
+            scan = scan_proof_logs(pipeline, args.proof_console)
+        print(render_json(run_dir, crits, complete_log_scan=scan))
     else:
         print(render_human(run_dir, crits))
 

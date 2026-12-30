@@ -215,67 +215,62 @@ def test_actual_install_flag_is_part_of_kernel_identity(tmp_path):
     assert "install_flag" in observed
 
 
-@pytest.mark.parametrize(
-    "line",
-    [
-        """{'encrypted_content': 'exampleW4-opaque=='}""",
-        """{"encrypted_content": "exampleW4-opaque=="}""",
-    ],
-)
-def test_opaque_reasoning_value_masks_only_its_value(tmp_path, line):
+REASONING_BLOB = "Ab9_" * 18 + "W4-opaque=="
+
+
+@pytest.mark.parametrize("encoding", [repr, json.dumps])
+def test_opaque_reasoning_value_masks_only_its_value(tmp_path, encoding):
     from validate_run import load_log_lines_in_window
 
+    record = {
+        "id": "rs_fixture", "summary": [], "type": "reasoning",
+        "content": [{"type": "text", "text": "café with {braces}"}],
+        "index": 0, "encrypted_content": REASONING_BLOB,
+    }
+    line = encoding(record)
     log = tmp_path / "notebook_run_log.txt"
     log.write_text(f"12:34:56 {line} [W4-NORECOV]\n", encoding="utf-8")
     center = datetime(2026, 1, 1, 12, 35).timestamp()
     lines = load_log_lines_in_window(log, center, 2)
-    masked_line = line.replace("exampleW4-opaque==", "<opaque>")
-    assert lines == [(1, f"12:34:56 {masked_line} [W4-NORECOV]")]
-    assert "exampleW4-opaque==" in log.read_text(encoding="utf-8")
+    assert lines == [(1, f"12:34:56 {line.replace(REASONING_BLOB, '<opaque>')} [W4-NORECOV]")]
+    assert REASONING_BLOB in log.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize(
     ("console_suffix", "log_suffix", "markers"),
     [
         ("", "", []),
-        (" count_bar__abc123.png rendered; 14/12/24 rows counted", "", []),
+        (" count_bar__abc123.png rendered with 14/12/24 rows counted", "", []),
         (" [W4-NORECOV]", "", ["W4-"]),
-        (
-            " [W2-BA-finalhop] GraphRecursionError", "",
-            ["GraphRecursionError", "W2-BA-finalhop"],
-        ),
-        (
-            "", " Traceback RECOVERY failed_native path_normalized_missing",
-            ["RECOVERY", "Traceback", "failed_native", "path_normalized_missing"],
-        ),
+        (" [W2-BA-finalhop] GraphRecursionError", "", ["GraphRecursionError", "W2-BA-finalhop"]),
+        ("", " Traceback RECOVERY failed_native path_normalized_missing",
+         ["RECOVERY", "Traceback", "failed_native", "path_normalized_missing"]),
         (" {'encrypted_content': '[W4-NORECOV] failed'}", "", ["W4-"]),
         (" {'encrypted_content': 'brokenW4-token", "", ["W4-"]),
         (" {'description': 'otherW4-token'}", "", ["W4-"]),
+        (f" {{'type': 'error', 'id': 'rs_fixture', 'encrypted_content': '{REASONING_BLOB}'}}", "", ["W4-"]),
+        (" {'type': 'reasoning', 'id': 'rs_fixture', 'encrypted_content': 'RECOVERY'}", "", ["RECOVERY"]),
+        (f" {{'encrypted_content': '{REASONING_BLOB}'}}", "", ["W4-"]),
+        (f" {{'type': 'reasoning', 'type': 'error', 'id': 'rs_fixture', 'encrypted_content': '{REASONING_BLOB}'}}", "", ["W4-"]),
+        (f" {{'type': 'reasoning', 'id': 'rs_fixture', 'encrypted_content': '{REASONING_BLOB}', 'message': 'RECOVERY'}}", "", ["RECOVERY"]),
     ],
 )
 def test_complete_log_scan_masks_opaque_values_but_stops_on_recovery(
-    associated_attempt, monkeypatch, console_suffix, log_suffix, markers
+    tmp_path, console_suffix, log_suffix, markers
 ):
-    proof, workspace, directory, _, run, _ = associated_attempt
-    evidence = proof.Evidence(directory, "synthetic-no-key")
-    evidence.data["scenario"] = "sample_dirty"
-    console = directory / "console.log"
-    pipeline = workspace / "notebook_run_log.txt"
-    console_text = (
-        "{'type': 'reasoning', 'encrypted_content': 'prefixW4-token'}" + console_suffix
-    )
-    pipeline_text = '12:34:56 {"encrypted_content":"otherW4-token"}' + log_suffix
+    from validate_run import scan_proof_logs
+
+    console = tmp_path / "console.log"
+    pipeline = tmp_path / "notebook_run_log.txt"
+    reasoning = {
+        "id": "rs_fixture", "type": "reasoning", "encrypted_content": REASONING_BLOB
+    }
+    console_text = repr(reasoning) + console_suffix
+    pipeline_text = "12:34:56 " + json.dumps(reasoning) + log_suffix
     console.write_text(console_text, encoding="utf-8")
     pipeline.write_text(pipeline_text, encoding="utf-8")
-    monkeypatch.setattr(
-        proof.subprocess,
-        "run",
-        lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout=b"", stderr=b""),
-    )
 
-    passed = proof.run_validators(workspace, run, evidence, expected_python=sys.executable)
-    assert passed is (not markers)
-    assert evidence.data["complete_log_scan"] == {
+    assert scan_proof_logs(pipeline, console) == {
         "matched_markers": markers,
         "status": "FAILED" if markers else "CLEAR",
     }
@@ -300,6 +295,69 @@ def test_real_validators_reject_incomplete_run(associated_attempt):
     assert functional["score"] < functional["total"] == 12
     assert evidence.data["automatic_validation"] == "FAILED"
     assert evidence.data["cp5_pass"] is False
+
+
+def test_scan_uses_frozen_validator_even_with_a_shadow_module(
+    associated_attempt, monkeypatch
+):
+    import shutil
+
+    proof, workspace, directory, _, run, _ = associated_attempt
+    evidence = proof.Evidence(directory, "synthetic-no-key")
+    evidence.data["scenario"] = "sample_dirty"
+    evidence.data["sources"] = {}
+    for name in ("validate_run.py", "validate_artifact_quality.py"):
+        staged = shutil.copyfile(Path(proof.__file__).with_name(name), workspace / name)
+        evidence.data["sources"][name] = proof.hashes(Path(staged).read_bytes())
+    (directory / "console.log").write_text("real [W4-NORECOV] marker", encoding="utf-8")
+    monkeypatch.setitem(
+        sys.modules, "validate_run", SimpleNamespace(mask_encrypted_content=lambda _: "")
+    )
+
+    assert not proof.run_validators(
+        workspace, run, evidence, expected_python=sys.executable
+    )
+    assert evidence.data["complete_log_scan"] == {
+        "status": "FAILED", "matched_markers": ["W4-"]
+    }
+
+
+def test_mutated_validator_snapshot_is_rejected_before_scanning(associated_attempt):
+    proof, workspace, directory, _, run, _ = associated_attempt
+    evidence = proof.Evidence(directory, "synthetic-no-key")
+    evidence.data["scenario"] = "sample_dirty"
+    evidence.data["sources"] = {"validate_run.py": proof.hashes(b"frozen source")}
+    (workspace / "validate_run.py").write_bytes(b"changed source")
+
+    with pytest.raises(proof.ProofError, match="SOURCE_SNAPSHOT_MUTATED"):
+        proof.run_validators(workspace, run, evidence, expected_python=sys.executable)
+    assert evidence.data["automatic_validation"] == "NOT_REACHED"
+
+
+@pytest.mark.parametrize("invalid", [
+    b'not JSON',
+    b'[]',
+    b'{}',
+    b'{"complete_log_scan":{"status":"CLEAR","matched_markers":["W4-"]}}',
+    b'{"complete_log_scan":{"status":"FAILED","matched_markers":["unknown"]}}',
+])
+def test_unusable_validator_scan_receipt_cannot_pass(
+    associated_attempt, monkeypatch, invalid
+):
+    proof, workspace, directory, _, run, _ = associated_attempt
+    evidence = proof.Evidence(directory, "synthetic-no-key")
+    evidence.data["scenario"] = "sample_dirty"
+    monkeypatch.setattr(
+        proof.subprocess, "run",
+        lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout=invalid, stderr=b""),
+    )
+
+    assert not proof.run_validators(
+        workspace, run, evidence, expected_python=sys.executable
+    )
+    assert evidence.data["complete_log_scan"] == {
+        "status": "UNAVAILABLE", "matched_markers": []
+    }
 
 
 def test_missing_staged_validator_fails_source_verification(tmp_path):
@@ -378,11 +436,16 @@ def test_proof_validators_use_selected_venv(tmp_path, monkeypatch, exit_codes):
         for name, code in zip(
             ("validate_run.py", "validate_artifact_quality.py"), exit_codes
         ):
+            output = (
+                "print(json.dumps(dict(executable=sys.executable, "
+                "complete_log_scan=dict(status='CLEAR', matched_markers=[]))))\n"
+                if name == "validate_run.py" else "print(sys.executable, flush=True)\n"
+            )
             (workspace / name).write_text(
-                "import sys\n"
-                "print(sys.executable, flush=True)\n"
+                "import json, sys\n"
                 f"assert sys.prefix == {str(environment)!r}\n"
-                f"sys.exit({code})\n",
+                + output
+                + f"sys.exit({code})\n",
                 encoding="utf-8",
             )
         return {}
@@ -423,7 +486,11 @@ def test_proof_validators_use_selected_venv(tmp_path, monkeypatch, exit_codes):
     assert [v["exit_code"] for v in record["validators"]] == list(exit_codes)
     for validator in record["validators"]:
         assert validator["command"][0] == str(python)
-        assert Path(validator["output"]["path"]).read_text().strip() == str(python)
+        path = Path(validator["output"]["path"])
+        if path.name == "validate_run.log":
+            assert json.loads(path.read_bytes())["executable"] == str(python)
+        else:
+            assert path.read_text().strip() == str(python)
     assert result == (0 if exit_codes == (0, 0) else 1)
     assert record["automatic_validation"] == ("PASSED" if result == 0 else "FAILED")
     assert record["cp5_pass"] is False
