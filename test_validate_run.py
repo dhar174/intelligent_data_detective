@@ -243,6 +243,19 @@ def test_leading_apostrophe_does_not_hide_nested_error_marker():
     assert vr.PROOF_MARKER_RE.search(masked)
 
 
+def test_multiline_error_preserves_body_and_masks_next_provider_record(tmp_path):
+    opaque = "Ab9_" * 18 + "W4-opaque=="
+    reasoning = {"id": "rs_fixture", "type": "reasoning", "encrypted_content": opaque}
+    error = f'12:34:56 ERROR: {{\n  "type": "error",\n  "body":\n  {json.dumps(reasoning)}\n}}\n'
+    provider = f"12:34:57 INFO: {reasoning!r}\n"
+    pipeline = tmp_path / "pipeline.log"
+    console = tmp_path / "console.log"
+    pipeline.write_text(error + provider, encoding="utf-8")
+    console.write_text(provider, encoding="utf-8")
+    assert vr.mask_encrypted_content(error + provider) == error + provider.replace(opaque, "<opaque>")
+    assert vr.scan_proof_logs(pipeline, console) == {"status": "FAILED", "matched_markers": ["W4-"]}
+
+
 def test_c9_collapses_count_bars_with_distinct_uuids_and_contents(tmp_path):
     figs = tmp_path / "figures"
     figs.mkdir()

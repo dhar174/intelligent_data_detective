@@ -53,12 +53,12 @@ FINAL_FLAGS_RE = re.compile(r"viz=True\s+report=True")
 # strings at a boundary, including repr prefixes, and recognize double
 # quotes even after a word.
 _PROSE_TOKEN = re.compile(
-    r"""(?<!\w)(?i:br|rb|fr|rf|[bruf])?'(?:[^'\\]|\\.)*'(?!\w)"""
-    r"""|"(?:[^"\\]|\\.)*"(?!\w)|\{"""
+    r"""(?<!\w)(?i:br|rb|fr|rf|[bruf])?'(?:[^'\\\r\n]|\\.)*'(?!\w)"""
+    r"""|"(?:[^"\\\r\n]|\\.)*"(?!\w)|\{"""
 )
 # Only use this pattern inside a mapping. A bare quote means the literal
 # was incomplete and the rest of the line must remain visible to the scanner.
-_DICT_TOKEN = re.compile(r"""'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|[{}'"]""")
+_DICT_TOKEN = re.compile(r"""'(?:[^'\\\r\n]|\\.)*'|"(?:[^"\\\r\n]|\\.)*"|[{}'"]""")
 _OPAQUE_REASONING_TOKEN = re.compile(r"[A-Za-z0-9_+/-]{64,}={0,2}")
 _REASONING_ID = re.compile(r"rs_[A-Za-z0-9_]+")
 PROOF_MARKER_RE = re.compile(
@@ -75,6 +75,7 @@ ANOMALY_RE = re.compile(r"anomal|outlier|missing", re.IGNORECASE)
 
 # Time at start of a log line: "HH:MM:SS ".
 LOG_TS_RE = re.compile(r"^(\d{2}):(\d{2}):(\d{2})\b")
+_LOG_RECORD_BOUNDARY = re.compile(r"^(?=\d{2}:\d{2}:\d{2}\b)", re.MULTILINE)
 
 
 @dataclass
@@ -137,15 +138,16 @@ def _reasoning_value_span(fragment: str) -> tuple[int, int] | None:
     return None
 
 
-def _mask_reasoning_line(line: str) -> str:
-    if "encrypted_content" not in line:
-        return line
+def _mask_log_record(text: str) -> str:
+    """Keep mapping depth across continuation lines in this log record."""
+    if "encrypted_content" not in text:
+        return text
     spans = []
     depth = 0
     position = 0
-    while position < len(line):
+    while position < len(text):
         if not depth:
-            token = _PROSE_TOKEN.search(line, position)
+            token = _PROSE_TOKEN.search(text, position)
             if token is None:
                 break
             position = token.end()
@@ -161,7 +163,7 @@ def _mask_reasoning_line(line: str) -> str:
                 break
             continue
 
-        token = _DICT_TOKEN.search(line, position)
+        token = _DICT_TOKEN.search(text, position)
         if token is None or token[0] in ("'", '"'):
             break
         position = token.end()
@@ -171,25 +173,30 @@ def _mask_reasoning_line(line: str) -> str:
             depth -= 1
             # Nested reasoning-shaped data in an error mapping stays visible.
             if not depth:
-                fragment = line[start:position]
-                if "encrypted_content" in fragment:
+                fragment = text[start:position]
+                if "\n" not in fragment and "\r" not in fragment and "encrypted_content" in fragment:
                     span = _reasoning_value_span(fragment)
                     if span is not None:
                         spans.append((start + span[0], start + span[1]))
     for left, right in reversed(spans):
-        line = line[:left + 1] + "<opaque>" + line[right - 1:]
-    return line
+        text = text[:left + 1] + "<opaque>" + text[right - 1:]
+    return text
 
 
 def mask_encrypted_content(text: str) -> str:
-    """Mask opaque values in provider reasoning records in the scan view only."""
-    return "".join(_mask_reasoning_line(line) for line in text.splitlines(keepends=True))
+    """Mask complete one-line reasoning objects within each log record."""
+    if "encrypted_content" not in text:
+        return text
+    return "".join(_mask_log_record(record) for record in _LOG_RECORD_BOUNDARY.split(text))
 
 
 def scan_proof_logs(pipeline: Path, console: Path) -> dict:
     """Scan both full logs independently of the functional time window."""
-    text = pipeline.read_text(encoding="utf-8") + "\n" + console.read_text(encoding="utf-8")
-    hits = sorted(set(PROOF_MARKER_RE.findall(mask_encrypted_content(text))))
+    hits = sorted({
+        marker
+        for path in (pipeline, console)
+        for marker in PROOF_MARKER_RE.findall(mask_encrypted_content(path.read_text(encoding="utf-8")))
+    })
     return {"matched_markers": hits, "status": "FAILED" if hits else "CLEAR"}
 
 
