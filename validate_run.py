@@ -49,6 +49,9 @@ TRACEBACK_RE = re.compile(r"Traceback")
 FINAL_RE = re.compile(r"\bFINAL\b")
 FINAL_FLAGS_RE = re.compile(r"viz=True\s+report=True")
 
+# Outside a mapping, skip complete quoted diagnostics. A quote beside a word
+# character can be a prose apostrophe and must not consume an opening brace.
+_PROSE_TOKEN = re.compile(r"""(?<!\w)(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")(?!\w)|\{""")
 # Only use this pattern inside a mapping. A bare quote means the literal
 # was incomplete and the rest of the line must remain visible to the scanner.
 _DICT_TOKEN = re.compile(r"""'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|[{}'"]""")
@@ -138,11 +141,13 @@ def _mask_reasoning_line(line: str) -> str:
     position = 0
     while position < len(line):
         if not depth:
-            start = line.find("{", position)
-            if start < 0:
+            token = _PROSE_TOKEN.search(line, position)
+            if token is None:
                 break
-            depth = 1
-            position = start + 1
+            position = token.end()
+            if token[0] == "{":
+                start = token.start()
+                depth = 1
             continue
 
         token = _DICT_TOKEN.search(line, position)

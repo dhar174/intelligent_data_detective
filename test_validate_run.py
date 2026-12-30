@@ -222,6 +222,16 @@ def test_reasoning_mask_with_prose_apostrophe(nested):
     assert bool(vr.PROOF_MARKER_RE.search(expected)) is nested
 
 
+@pytest.mark.parametrize(("quote", "encode"), [('"', repr), ("'", json.dumps)])
+def test_quoted_diagnostic_reasoning_shape_retains_marker(quote, encode):
+    opaque = "Ab9_" * 18 + "W4-opaque=="
+    reasoning = {"id": "rs_fixture", "type": "reasoning", "encrypted_content": opaque}
+    line = f"12:34:56 ERROR: couldn't parse {quote}{encode(reasoning)}{quote}"
+    masked = vr.mask_encrypted_content(line)
+    assert masked == line
+    assert vr.PROOF_MARKER_RE.search(masked)
+
+
 def test_c9_collapses_count_bars_with_distinct_uuids_and_contents(tmp_path):
     figs = tmp_path / "figures"
     figs.mkdir()
