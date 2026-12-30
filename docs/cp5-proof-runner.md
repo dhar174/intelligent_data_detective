@@ -98,6 +98,20 @@ an operating-system sandbox against arbitrary malicious Python code. Runner
 files, kernel connection files and configured caches live inside the attempt;
 the unchanged notebook's canonical artifact-path protections still apply.
 
+## Strict sample plots
+
+For `sample_dirty`, the analyst plans a ten-bin histogram of `value`, a labeled
+count bar chart of `category` in A, B, C order, and a scatter plot with `value`
+on the horizontal axis and `score` on the vertical axis. The same requirements
+apply to revisions. Keep imputation notes and correlation estimates in the
+analysis or report text. An unsupported assignment must stay unfinished.
+
+`create_count_bar` counts rows in the registered frame. It accepts 1–20
+observed, nonmissing text categories. An explicit order must list each observed
+category exactly once. The tool owns its PNG destination. It accepts no code,
+output path, weights, or precomputed counts. Verify the labels against the
+cleaned frame, since deduplication can change the raw frequencies.
+
 ## Request budget
 
 The strict runner installs the transport after kernel identity verification and
@@ -115,6 +129,10 @@ Their entry points also refuse calls in the strict kernel. Analysis, cleaning,
 and visualization use the remaining structured tools. Report an unmet plot
 requirement as a blocker if the built-in plots cannot produce it. The optional
 graph preview prints Mermaid source locally in strict mode.
+
+The controller warms the attempt-local Matplotlib font cache using the pinned
+interpreter in a separate credential-free process before launching the kernel.
+This keeps Linux font discovery outside notebook execution.
 
 The kernel attests a Python audit hook before the first production cell. It
 blocks child process execution and refuses Python internet-socket creation and
@@ -197,7 +215,7 @@ attempt/
 | `provenance`, `association` | Separate integrity and run/log/output association statuses |
 | `files`, `artifacts`, `output_directory` | Exact locations, file hashes and sizes where reached |
 | `validators`, `run_directory_mtime_ns` | Commands, selected log/window, statuses, raw output hashes and original timestamp |
-| `complete_log_scan` | Separate complete console/pipeline marker scan |
+| `complete_log_scan` | Complete console/pipeline scan computed by the staged validator. Only opaque values in a complete, identifiable reasoning record are masked. A missing or invalid scan receipt blocks acceptance. |
 | `first_failure`, `secondary_failures` | Error class, controlled code, stage, cell index, UTC; raw exception text stays restricted |
 | `kernel_cleanup` | Whether owned kernel context cleanup completed |
 | `artifact_inspection`, `cp5_pass` | Independent review pending; `cp5_pass` always false |
@@ -296,7 +314,10 @@ No `--latest`, pooled artifact scan, timestamp rewriting, or redundant selection
 interface is used. Both results, including nonzero exits, timeouts and launch
 failures, are retained. The run
 directory's original mtime is recorded and checked for change. Complete logs are
-scanned separately from the validator's time window.
+scanned separately from the validator's time window. Proof mode passes the exact
+console path with `--proof-console`. The staged functional validator writes the
+complete scan in its JSON receipt. The runner rechecks the source snapshot and
+requires a valid, clear receipt before automatic checks can complete.
 
 Execution status, provenance/association, automatic checks and human inspection
 remain separate. Exit zero means the selected runner operation completed; it
@@ -343,18 +364,18 @@ module discovers Windows user-scope credentials during import. No credential
 discovery was authorized. A missing historical RUN_88 fixture also skips one
 root validator test.
 
-An existing diagnostic test fails independently on untouched baseline
-`761534391585556d94ae9b7bd465d3e93c2e7702`:
+Claim 12 uses the generated delete_rows tool, its query helper and the
+strict-mode guard definitions in an isolated diagnostic namespace. This probe
+uses the canonical registry and error wrapper. An incomplete extraction returns
+BLOCKED before the tool can run. The prior Dell and main baselines omitted the
+guard helper, which made the extracted probe fail before it could evaluate
+integer columns or registry behavior.
+
+Run the no-key diagnostics with:
 
 ```bash
-python -m pytest tools/diagnostics/test_cp0_diagnostics.py::test_claim_12_production_tool_cases_pass -q
+python -m pytest tools/diagnostics/test_cp0_diagnostics.py -q
 ```
-
-Its extracted `delete_rows` namespace lacks `get_global_df_registry`, producing
-`NameError` and diagnostic `REPRODUCED` instead of `OBSERVED INVARIANT`. A separate
-correction should bind the canonical registry accessor in that diagnostic
-harness and rerun its twelve tool cases. This task changes neither the
-diagnostic nor production tools.
 
 Run checkout-guarded kernel tests sequentially with graph validation. The latter
 creates `checkpoints.sqlite` in its working directory; concurrent execution

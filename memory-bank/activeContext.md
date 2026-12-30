@@ -3,6 +3,10 @@
 <!-- repo-agent-bootstrap:managed:start -->
 # Active Context
 
+## CP5 Dell reconciliation handoff
+
+The active reconciliation for [#165](https://github.com/dhar174/intelligent_data_detective/issues/165) started from main 3133d1d. The pinned Dell live proof at 6855379 independently cleared both datasets. The [reconciliation report](../docs/evidence/cp5-dell-reconciliation.md) records source differences, validation, and scope. The [sanitized run evidence](../docs/evidence/runs/cp5-6855379/README.md) preserves the historical verdict. Formal CP5 acceptance and any next live qualification are separate owner decisions. PR #129 remains deferred.
+
 ## Current status — November 13, 2026
 
 PR [#222](https://github.com/dhar174/intelligent_data_detective/pull/222) was accepted by the owner and merged. Accepted HEAD: `e96056e60f0e0a46337c564d1b112ce95499bb7e`. Merge commit: `f12ebfffc9bc29c1fea193ab76d9691cdeef295f`; accepted HEAD ancestry was verified on remote `main`.

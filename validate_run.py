@@ -15,6 +15,7 @@ Exit code: 0 only if score == 12/12, else 1 (suitable for CI gating).
 from __future__ import annotations
 
 import argparse
+import ast
 import datetime as _dt
 import hashlib
 import json
@@ -48,6 +49,28 @@ TRACEBACK_RE = re.compile(r"Traceback")
 FINAL_RE = re.compile(r"\bFINAL\b")
 FINAL_FLAGS_RE = re.compile(r"viz=True\s+report=True")
 
+# A word-adjacent apostrophe can be prose. Recognize triple-quoted and
+# single-quoted log strings at a boundary, including repr prefixes, and
+# recognize double quotes even after a word.
+_PROSE_TOKEN = re.compile(
+    r"(?<!\w)(?i:br|rb|fr|rf|[bruf])?'''(?:[^\\\r\n]|\\.)*?'''(?!\w)"
+    r'|(?<!\w)(?i:br|rb|fr|rf|[bruf])?"""(?:[^\\\r\n]|\\.)*?"""(?!\w)'
+    r"|(?<!\w)(?i:br|rb|fr|rf|[bruf])?'''"
+    r'|"""'
+    r"|(?<!\w)(?i:br|rb|fr|rf|[bruf])?'(?:[^'\\\r\n]|\\.)*'(?!\w)"
+    r'|"(?:[^"\\\r\n]|\\.)*"(?!\w)|\{'
+)
+# Only use this pattern inside a mapping. A bare quote means the literal
+# was incomplete and the rest of the line must remain visible to the scanner.
+_DICT_TOKEN = re.compile(r"""'(?:[^'\\\r\n]|\\.)*'|"(?:[^"\\\r\n]|\\.)*"|[{}'"]""")
+_OPAQUE_REASONING_TOKEN = re.compile(r"[A-Za-z0-9_+/-]{64,}={0,2}")
+_REASONING_ID = re.compile(r"rs_[A-Za-z0-9_]+")
+PROOF_MARKER_RE = re.compile(
+    r"Traceback|RECOVERY|W2-BA-finalhop|W4-|failed_native|"
+    r"path_normalized_missing|GraphRecursionError"
+)
+
+
 # C12 heuristics.
 CORRELATION_RE = re.compile(
     r"r\s*=\s*-?\d+\.\d+|correlation[^<]{0,40}?-?\d+\.\d+", re.IGNORECASE
@@ -56,6 +79,7 @@ ANOMALY_RE = re.compile(r"anomal|outlier|missing", re.IGNORECASE)
 
 # Time at start of a log line: "HH:MM:SS ".
 LOG_TS_RE = re.compile(r"^(\d{2}):(\d{2}):(\d{2})\b")
+_LOG_RECORD_BOUNDARY = re.compile(r"^(?=\d{2}:\d{2}:\d{2}\b)", re.MULTILINE)
 
 
 @dataclass
@@ -74,6 +98,114 @@ class Criterion:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def _reasoning_value_span(fragment: str) -> tuple[int, int] | None:
+    """Find a direct opaque value in one complete provider reasoning object."""
+    try:
+        node = ast.parse(fragment, mode="eval").body
+    except (SyntaxError, ValueError):
+        return None
+    if not isinstance(node, ast.Dict):
+        return None
+
+    fields = {}
+    for key, value in zip(node.keys, node.values, strict=True):
+        if (
+            not isinstance(key, ast.Constant)
+            or not isinstance(key.value, str)
+            or key.value in fields
+        ):
+            return None
+        fields[key.value] = value
+
+    kind = fields.get("type")
+    identifier = fields.get("id")
+    opaque = fields.get("encrypted_content")
+    if (
+        isinstance(kind, ast.Constant)
+        and kind.value == "reasoning"
+        and isinstance(identifier, ast.Constant)
+        and isinstance(identifier.value, str)
+        and _REASONING_ID.fullmatch(identifier.value)
+        and isinstance(opaque, ast.Constant)
+        and isinstance(opaque.value, str)
+        and _OPAQUE_REASONING_TOKEN.fullmatch(opaque.value)
+    ):
+        encoded = fragment.encode("utf-8")
+        literal = encoded[opaque.col_offset:opaque.end_col_offset]
+        if not re.fullmatch(rb"""(['"])[A-Za-z0-9_+/-]{64,}={0,2}\1""", literal):
+            return None
+        # AST columns are UTF-8 byte offsets, including for non-ASCII log text.
+        left = len(encoded[:opaque.col_offset].decode("utf-8"))
+        return left, left + len(literal)
+    return None
+
+
+def _mask_log_record(text: str) -> str:
+    """Keep mapping depth across continuation lines in this log record."""
+    if "encrypted_content" not in text:
+        return text
+    spans = []
+    depth = 0
+    position = 0
+    while position < len(text):
+        if not depth:
+            token = _PROSE_TOKEN.search(text, position)
+            if token is None:
+                break
+            position = token.end()
+            if token[0] == "{":
+                start = token.start()
+                depth = 1
+            elif (
+                "{" in token[0]
+                or (
+                    token[0].endswith(('"""', "'''"))
+                    and len(token[0].lstrip("bBrRuUfF")) == 3
+                )
+            ):
+                # A prose quote containing '{' or an unclosed triple quote may
+                # span into a mapping or quoted diagnostic. Keep the ambiguous
+                # remainder visible rather than masking a possible error record.
+                break
+            continue
+
+        token = _DICT_TOKEN.search(text, position)
+        if token is None or token[0] in ("'", '"'):
+            break
+        position = token.end()
+        if token[0] == "{":
+            depth += 1
+        elif token[0] == "}":
+            depth -= 1
+            # Nested reasoning-shaped data in an error mapping stays visible.
+            if not depth:
+                fragment = text[start:position]
+                if "\n" not in fragment and "\r" not in fragment and "encrypted_content" in fragment:
+                    span = _reasoning_value_span(fragment)
+                    if span is not None:
+                        spans.append((start + span[0], start + span[1]))
+    for left, right in reversed(spans):
+        text = text[:left + 1] + "<opaque>" + text[right - 1:]
+    return text
+
+
+def mask_encrypted_content(text: str) -> str:
+    """Mask complete one-line reasoning objects within each log record."""
+    if "encrypted_content" not in text:
+        return text
+    return "".join(_mask_log_record(record) for record in _LOG_RECORD_BOUNDARY.split(text))
+
+
+def scan_proof_logs(pipeline: Path, console: Path) -> dict:
+    """Scan both full logs independently of the functional time window."""
+    hits = sorted({
+        marker
+        for path in (pipeline, console)
+        for marker in PROOF_MARKER_RE.findall(mask_encrypted_content(path.read_text(encoding="utf-8")))
+    })
+    return {"matched_markers": hits, "status": "FAILED" if hits else "CLEAR"}
 
 
 def find_latest_run(results_dir: Path) -> Path | None:
@@ -148,11 +280,9 @@ def find_figures(run_dir: Path) -> list[Path]:
 
 
 def slug_of(filename: str) -> str:
-    """Strip trailing 8-hex hash (and extension) so cosmetic-hash variants of
-    the same image collapse to a single slug."""
+    """Collapse variants with a legacy 8-hex suffix or a full UUID suffix."""
     stem = Path(filename).stem
-    # Trailing __HEX (8) or _HEX (8).
-    return re.sub(r"_{1,2}[0-9a-fA-F]{8}$", "", stem).lower()
+    return re.sub(r"_{1,2}(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8})$", "", stem).lower()
 
 
 def sha256_file(path: Path) -> str:
@@ -187,7 +317,7 @@ def load_log_lines_in_window(
             # Allow a date roll: pick the date that puts ts closest to center.
             for cand in (ts, ts - _dt.timedelta(days=1), ts + _dt.timedelta(days=1)):
                 if lo <= cand <= hi:
-                    out.append((i, line.rstrip("\n")))
+                    out.append((i, mask_encrypted_content(line.rstrip("\n"))))
                     break
     return out
 
@@ -279,7 +409,7 @@ def evaluate(
             txt = log_in_run.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        if TRACEBACK_RE.search(txt):
+        if TRACEBACK_RE.search(mask_encrypted_content(txt)):
             extra_tb_files.append(str(log_in_run.relative_to(run_dir)))
     total_tb = len(log_tb) + len(extra_tb_files)
     detail4 = (
@@ -473,18 +603,19 @@ def render_human(run_dir: Path, crits: list[Criterion]) -> str:
     return "\n".join(lines)
 
 
-def render_json(run_dir: Path, crits: list[Criterion]) -> str:
-    score = sum(1 for c in crits if c.pass_)
-    return json.dumps(
-        {
-            "run": run_dir.name,
-            "path": run_dir.as_posix(),
-            "score": score,
-            "total": len(crits),
-            "criteria": [c.to_dict() for c in crits],
-        },
-        indent=2,
-    )
+def render_json(
+    run_dir: Path, crits: list[Criterion], *, complete_log_scan: dict | None = None
+) -> str:
+    report = {
+        "run": run_dir.name,
+        "path": run_dir.as_posix(),
+        "score": sum(1 for c in crits if c.pass_),
+        "total": len(crits),
+        "criteria": [c.to_dict() for c in crits],
+    }
+    if complete_log_scan is not None:
+        report["complete_log_scan"] = complete_log_scan
+    return json.dumps(report, indent=2)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -519,7 +650,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=DEFAULT_WINDOW_MIN,
         help="Log time-window in minutes around run dir mtime.",
     )
-    return p.parse_args(argv)
+    p.add_argument(
+        "--proof-console",
+        type=Path,
+        help="Include the strict full-log scan in the JSON validator receipt.",
+    )
+    args = p.parse_args(argv)
+    if args.proof_console is not None and not args.as_json:
+        p.error("--proof-console requires --json")
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -542,9 +681,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: not a directory: {run_dir}", file=sys.stderr)
         return 2
 
-    crits = evaluate(run_dir.resolve(), Path(args.log_path), window_min=args.window)
+    pipeline = Path(args.log_path)
+    crits = evaluate(run_dir.resolve(), pipeline, window_min=args.window)
     if args.as_json:
-        print(render_json(run_dir, crits))
+        scan = None
+        if args.proof_console is not None:
+            scan = scan_proof_logs(pipeline, args.proof_console)
+        print(render_json(run_dir, crits, complete_log_scan=scan))
     else:
         print(render_human(run_dir, crits))
 

@@ -1988,9 +1988,9 @@ def _extract_production_delete_rows_tool(
 ) -> Tuple[Optional[Any], Optional[str]]:
     """Extract and compile the actual production delete_rows tool from Notebook Cell 32.
 
-    Extracts the genuine AST nodes for _build_query_view and delete_rows, plus any
-    inline helpers (_tool_error, _tool_failure, validate_dataframe_exists, handle_tool_errors)
-    or canonical imports from IntelligentDataDetective_beta_v5_patched.ipynb.
+    Stages the actual query, deletion, and strict-mode guard definitions and
+    their bindings from the generated notebook. The probe uses the canonical
+    registry and error handling without executing the rest of Cell 32.
     Returns (delete_rows_callable, error_string).
     """
     try:
@@ -2002,7 +2002,12 @@ def _extract_production_delete_rows_tool(
         lines = cell32_src.splitlines()
         tree = ast.parse(cell32_src)
 
-        core_nodes = ["_build_query_view", "delete_rows"]
+        core_nodes = {
+            "_build_query_view",
+            "delete_rows",
+            "_cp5_refuse_dynamic_tool",
+            "_cp5_budget_policy",
+        }
         optional_inline_helpers = [
             "_tool_error",
             "_tool_failure",
@@ -2011,19 +2016,25 @@ def _extract_production_delete_rows_tool(
         ]
 
         extracted_nodes = []
+        extracted_names = set()
         for n in tree.body:
             if isinstance(n, (ast.Import, ast.ImportFrom)):
                 extracted_nodes.append(n)
-            elif (
-                getattr(n, "name", None) in core_nodes
-                or getattr(n, "name", None) in optional_inline_helpers
+            elif isinstance(n, ast.FunctionDef) and (
+                n.name in core_nodes or n.name in optional_inline_helpers
             ):
                 extracted_nodes.append(n)
+                extracted_names.add(n.name)
+            elif isinstance(n, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id == "_cp5_budget_policy"
+                for target in n.targets
+            ):
+                extracted_nodes.append(n)
+                extracted_names.add("_cp5_budget_policy")
 
-        extracted_names = {getattr(n, "name", None) for n in extracted_nodes}
-        if not all(k in extracted_names for k in core_nodes):
-            missing = set(core_nodes) - extracted_names
-            return None, f"Missing required nodes in Cell 32: {missing}"
+        missing = core_nodes - extracted_names
+        if missing:
+            return None, f"Missing required nodes in Cell 32: {sorted(missing)}"
 
         code_chunks = []
         for n in extracted_nodes:

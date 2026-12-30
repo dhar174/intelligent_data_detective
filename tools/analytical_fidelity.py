@@ -37,6 +37,7 @@ HTML_BLOCK_START = re.compile(rf"^ {{0,3}}<{HTML_NAME}(?=[ \t/>]|$)")
 INLINE_HTML = re.compile(
     rf"""<!--|<{HTML_NAME}(?=[ \t/>])(?:[^<>"']|"[^"]*"|'[^']*')*>"""
 )
+HTML_COMMENT_END = re.compile(r"--!?>")
 INDENTED_CODE = re.compile(r"^(?: {4}| {0,3}\t)")
 INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
 VOID_HTML_TAGS = frozenset(
@@ -117,6 +118,7 @@ class _RawHTMLBlock(HTMLParser):
         super().__init__()
         self.open_tags = []
         self.has_prose = False
+        self.comment_open = False
 
     @property
     def active(self):
@@ -124,6 +126,7 @@ class _RawHTMLBlock(HTMLParser):
         # tag at a block start may carry that buffer into the next line.
         return bool(
             self.open_tags
+            or self.comment_open
             or self.rawdata.startswith("<!--")
             or (not self.has_prose and HTML_BLOCK_START.match(self.rawdata))
         )
@@ -131,7 +134,26 @@ class _RawHTMLBlock(HTMLParser):
     def begin(self, line, start):
         self.reset()
         self.has_prose = bool(line[:start].strip())
-        self.feed(line[start:] + "\n")
+        self.feed_line(line[start:])
+
+    def feed_line(self, line):
+        if self.comment_open:
+            closing = HTML_COMMENT_END.search(line)
+            if closing is None:
+                return
+            self.comment_open = False
+            self.has_prose = False
+            line = line[closing.end():]
+        self.feed(line + "\n")
+
+    def parse_comment(self, i, report=True):
+        end = super().parse_comment(i, report)
+        if end < 0:
+            # The benchmark consumes one line at a time. Track comment closure
+            # explicitly so buffered parser callbacks cannot hide the next claim.
+            self.comment_open = True
+            return len(self.rawdata)
+        return end
 
     def handle_data(self, data):
         if "\n" in data:
@@ -174,7 +196,7 @@ def _claims_from_markdown(markdown, source):
                     fence = None
             continue
         if raw_html.active:
-            raw_html.feed(line + "\n")
+            raw_html.feed_line(line)
             continue
         if INDENTED_CODE.match(line):
             continue

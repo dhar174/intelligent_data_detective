@@ -74,6 +74,7 @@ from idd_tools import (
     handle_tool_errors,
     is_safe_artifact_path,
     validate_dataframe_exists,
+    render_count_bar,
     report_figure_inventory,
     ground_report_figures,
 )
@@ -579,6 +580,7 @@ __all__ = [  # noqa: F822
     "handle_tool_errors",
     "is_safe_artifact_path",
     "validate_dataframe_exists",
+    "render_count_bar",
     "report_figure_inventory",
     "ground_report_figures",
     # Re-exports: idd_state (CP3)

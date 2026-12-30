@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import closing
 from contextvars import ContextVar
 from dataclasses import dataclass
+from importlib import import_module
 import json
 from pathlib import Path
 import re
@@ -573,7 +574,7 @@ def install_sdk_guard(ledger, sync_inner=None, async_inner=None):
     """Wire all OpenAI SDK constructors before the pinned notebook runs."""
     import openai
     from openai._base_client import AsyncAPIClient, SyncAPIClient
-    from langchain_openai import OpenAIEmbeddings
+    from langchain_openai import ChatOpenAI, OpenAIEmbeddings
     from tavily import TavilyClient
 
     configurations = (
@@ -620,6 +621,17 @@ def install_sdk_guard(ledger, sync_inner=None, async_inner=None):
 
     OpenAIEmbeddings.__init__ = guarded_embeddings
 
+    # The guarded HTTP transports own socket setup. Avoid LangChain's local
+    # socket option probe while it constructs a chat client under the boundary.
+    if "http_socket_options" in ChatOpenAI.model_fields:
+        original_chat = ChatOpenAI.__init__
+
+        def guarded_chat(self, **kwargs):
+            kwargs["http_socket_options"] = ()
+            original_chat(self, **kwargs)
+
+        ChatOpenAI.__init__ = guarded_chat
+
     def refuse_tavily(self, *args, **kwargs):
         raise ledger.fail("BUDGET_UNPRICED_PROVIDER")
 
@@ -632,6 +644,9 @@ def install_kernel_guard(receipt):
         raise BudgetError("BUDGET_RECEIPT_ALREADY_EXISTS")
     ledger = Ledger(path)
     install_sdk_guard(ledger)
+    # urllib3 checks whether it can bind IPv6 loopback at import time. Resolve
+    # this trusted dependency before the boundary, alongside SDK initialization.
+    import_module("urllib3.util.connection")
     install_kernel_boundary(ledger)
     module = Path(__file__).resolve()
     return {

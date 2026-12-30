@@ -142,6 +142,16 @@ class RankingFidelityTests(unittest.TestCase):
             {"policy": "available_case", "source": "report"},
         ])
 
+    def test_long_comment_closes_before_short_html_continuation(self):
+        self.write_outputs(lines=(
+            "Report introduction <!--", "comment body " * 3000,
+            AVAILABLE_LINE, "--!><section hidden>", AVAILABLE_LINE,
+            "</section>", COMPLETE_LINE,
+        ))
+        self.assertEqual(self.result()["required_coverage"]["missing"], [
+            {"policy": "available_case", "source": "report"},
+        ])
+
     def test_inline_code_spelling_a_comment_does_not_hide_later_claims(self):
         self.write_outputs(lines=("The `<!--` token opens an HTML comment.", AVAILABLE_LINE, COMPLETE_LINE))
         self.assertEqual(self.result()["status"], "PASS")

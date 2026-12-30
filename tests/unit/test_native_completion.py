@@ -2585,6 +2585,243 @@ def test_viz_statistical_context_preserves_findings_without_other_task_statuses(
     assert state["analysis_insights"] is insights
 
 
+def test_strict_retail_planning_rejects_unrenderable_work_before_dispatch(tmp_path):
+    ns = load_analyst(tmp_path)
+    ns.update(sample_choice="retail_orders", _cp5_budget_boundary_active=lambda: True)
+    registry = ns["analyst_registry"]
+    registry.register_dataframe(
+        df=ns["pd"].DataFrame(dict(net_revenue=[20], discount_rate=[0.1],
+                                   support_tickets=[1], satisfaction_score=[8])),
+        df_id="retail_orders",
+    )
+    state = analyst_state(tmp_path)
+    state.update(available_df_ids=["retail_orders"], user_prompt="Analyze retail_orders.")
+    context = json.loads(ns["_cp5_analyst_context"](state, "Analyze orders"))
+    plan = context["required_visualizations"]
+    assert set(plan) == {"histogram", "scatter", "box"}
+    assert "aggregate bars" in context["plotting_limits"]
+    expected = analysis_insights()
+    defaults = dict(x=None, y=None, bins=None, hue=None, agg=None, query=None,
+                    limit=None, style=None, description=None)
+    expected.recommended_visualizations = [
+        idd_state.VizSpec(**FLAGS, df_id="retail_orders", viz_type=kind,
+                          viz_id=kind, **{**defaults, **fields})
+        for kind, fields in plan.items()
+    ]
+    model = ControlledChatModel(response_name="AnalysisInsights", payload=expected.model_dump())
+    ns["analyst_llm"] = model
+    ns["analyst_agent"] = ns["create_analyst_agent"](initial_description(), ["retail_orders"])
+    result = ns["analyst_node"](state)
+    assert result["viz_specs"] == expected.recommended_visualizations
+    actual = next(m for m in model._requests[0] if m.name == "runtime_context")
+    assert json.loads(actual.content)["required_visualizations"] == plan
+    ns["_cp5_analyst_check_plot_plan"](result["viz_specs"], True)
+    for change in (dict(style="seaborn-v0_8-whitegrid"), dict(title="Satisfaction by support tickets")):
+        invalid = expected.model_copy(deep=True).recommended_visualizations
+        invalid[2] = invalid[2].model_copy(update=change)
+        for revision in (False, True):
+            with pytest.raises(ValueError, match="unsupported strict retail"):
+                ns["_cp5_analyst_check_plot_plan"](invalid, revision)
+    bad = expected.model_copy(deep=True)
+    bad.recommended_visualizations[0].viz_type = "bar"
+    bad.recommended_visualizations[0].agg = "sum"
+    bad.recommended_visualizations[0].viz_instructions = "Label totals and order counts."
+    ns["_safe_analyst_invoke"] = lambda *a, **kw: {
+        "structured_response": bad, "messages": state["messages"]
+    }
+    with pytest.raises(ValueError, match="strict retail plan"):
+        ns["analyst_node"](state)
+    for change in (dict(agg="mean"), dict(viz_instructions="Annotate Pearson r.")):
+        invalid = expected.model_copy(deep=True).recommended_visualizations
+        invalid[1] = invalid[1].model_copy(update=change)
+        with pytest.raises(ValueError, match="unsupported strict retail"):
+            ns["_cp5_analyst_check_plot_plan"](invalid, False)
+    ns["sample_choice"] = "other"
+    assert not ns["_cp5_analyst_plot_plan"]()
+    ns.update(sample_choice="retail_orders", _cp5_budget_boundary_active=lambda: False)
+    assert "plotting_limits" not in json.loads(ns["_cp5_analyst_context"](state, "Analyze"))
+    ns["_cp5_analyst_check_plot_plan"](bad.recommended_visualizations, False)
+
+
+def test_strict_sample_dirty_plan_and_worker(tmp_path, monkeypatch):
+    from idd_registry import override_global_registry
+    from tests.unit.test_figure_provenance import plot_namespace
+
+    ns = plot_namespace(tmp_path, monkeypatch)
+    ns.update(sample_choice="sample_dirty", _cp5_budget_boundary_active=lambda: True)
+    execute_definitions(ns, 57, {"_cp5_analyst_plot_plan", "_cp5_analyst_check_plot_plan"})
+    plan = ns["_cp5_analyst_plot_plan"]()
+    assert set(plan) == {"histogram", "bar", "scatter"}
+    defaults = dict(x=None, y=None, bins=None, hue=None, agg=None, query=None,
+                    limit=None, description=None)
+    specs = [
+        idd_state.VizSpec(**FLAGS, df_id="sample_dirty", viz_type=kind,
+                          viz_id=kind, **{**defaults, **fields})
+        for kind, fields in plan.items()
+    ]
+    bar = next(s for s in specs if s.viz_type == "bar")
+    assert bar.agg == "count" and bar.x == "category"
+    for revision in (False, True):
+        ns["_cp5_analyst_check_plot_plan"](specs, revision)
+        for change in (dict(agg="sum"), dict(df_id="retail_orders"),
+                       dict(viz_instructions="Use a histogram for category.")):
+            invalid = [s.model_copy(update=change) if s is bar else s for s in specs]
+            with pytest.raises(ValueError, match="unsupported strict sample_dirty"):
+                ns["_cp5_analyst_check_plot_plan"](invalid, revision)
+
+    registry = ns["get_global_df_registry"]()
+    registry.register_dataframe(ns["pd"].DataFrame({"category": ["C", "A", "B", "A"]}),
+                                "sample_dirty")
+
+    class CountModel(ControlledChatModel):
+        def _generate(self, messages, **kwargs):
+            results = [m for m in messages if isinstance(m, ToolMessage)]
+            if results and results[-1].name == "create_histogram":
+                assert results[-1].status == "error"
+                assert "create_count_bar" in results[-1].content
+            if results and results[-1].name == "create_count_bar":
+                result = results[-1]
+                data = json.loads(result.content)
+                assert data["counts"] == [2, 1, 1]
+                path = Path(data["image_path"])
+                assert path.parent == ns["RUNTIME"].viz_dir
+                assert result.artifact["idd_owned_builtin_render_sha256"] == hashlib.sha256(
+                    path.read_bytes()
+                ).hexdigest()
+                figure = idd_state.DataVisualization(
+                    **FLAGS, path=str(path), visualization_id=bar.viz_id,
+                    visualization_type="bar", visualization_title=bar.title,
+                    visualization_description="Category frequencies", visualization_style="default",
+                )
+                self.payload = idd_state.VisualizationResults(
+                    **FLAGS, visualizations=[figure]
+                ).model_dump()
+            return super()._generate(messages, **kwargs)
+
+    model = CountModel(response_name="VisualizationResults", payload={}, scripted_responses=[
+        {"name": "create_histogram", "args": {"df_id": "sample_dirty", "columns": ["category"]}},
+        {"name": "create_count_bar", "args": {"df_id": "sample_dirty", "column": "category"}},
+    ])
+    ns["visualization_orchestrator_llm"] = model
+    ns["visualization_agent"] = ns["create_visualization_agent"](["sample_dirty"])
+    state = worker_state(tmp_path)
+    state.update(available_df_ids=["sample_dirty"], viz_spec=bar, viz_specs=specs,
+                 individual_viz_task=bar.viz_instructions, artifacts_path=str(ns["RUNTIME"].artifacts_dir))
+    with override_global_registry(registry):
+        update = ns["viz_worker"](state)
+    assert model._emitted == ["create_histogram", "create_count_bar", "VisualizationResults"]
+    assert len(update["viz_results"]) == 1
+    assert idd_state.DataVisualization.model_validate(update["viz_results"][0]).visualization_id == "bar"
+
+
+def test_count_bar_validation_and_render(tmp_path, monkeypatch):
+    from idd_registry import override_global_registry
+    from matplotlib.figure import Figure
+    from tests.unit.test_figure_provenance import plot_namespace
+
+    ns = plot_namespace(tmp_path, monkeypatch)
+    tool = ns["create_count_bar"]
+    assert set(tool.args) == {"df_id", "column", "order", "show_counts", "title", "x_label", "y_label"}
+    registry = ns["get_global_df_registry"]()
+    df = ns["pd"].DataFrame({"group": ["B", "A", "B"], "amount": [7, 2, 1]})
+    registry.register_dataframe(df, "items")
+    registry.register_dataframe(ns["pd"].DataFrame({"group": ["B", None]}), "missing")
+    registry.register_dataframe(ns["pd"].DataFrame({"group": list("abcdefghijklmnopqrstu")}), "many")
+    renders = []
+    save = Figure.savefig
+
+    def observe(fig, *args, **kwargs):
+        ax = fig.axes[0]
+        renders.append(([p.get_height() for p in ax.patches],
+                        [t.get_text() for t in ax.get_xticklabels()],
+                        [t.get_text() for t in ax.texts],
+                        ax.get_title(), ax.get_xlabel(), ax.get_ylabel()))
+        return save(fig, *args, **kwargs)
+
+    def invoke(**options):
+        return tool.invoke({"type": "tool_call", "id": "bar", "name": tool.name,
+                            "args": {"df_id": "items", "column": "group", **options}})
+
+    monkeypatch.setattr(Figure, "savefig", observe)
+    with override_global_registry(registry):
+        for bad in (dict(order=["B"]), dict(order=["B", "B"]), dict(order=["B", "X"]),
+                    dict(column="amount"), dict(column="absent"), dict(df_id="unknown"),
+                    dict(df_id="missing"), dict(df_id="many"), dict(title="Bad\nlabel")):
+            failed = invoke(**bad)
+            assert "error" in failed.artifact and "image_path" not in failed.artifact
+        assert not renders
+        result = invoke(order=["B", "A"], title="Orders", x_label="Type", y_label="Rows")
+        assert renders[-1] == ([2, 1], ["B", "A"], ["2", "1"], "Orders", "Type", "Rows")
+        other = invoke(show_counts=False)
+        assert renders[-1] == ([1, 2], ["A", "B"], [], "Counts by group", "group", "Count")
+    assert result.artifact["image_path"] != other.artifact["image_path"]
+    for plotted in (result, other):
+        path = Path(json.loads(plotted.content)["image_path"])
+        assert path.parent == ns["RUNTIME"].viz_dir
+        with Image.open(path) as image:
+            assert image.format == "PNG"
+            image.verify()
+
+
+def test_strict_retail_plots_match_spec_at_save(tmp_path, monkeypatch):
+    from matplotlib.figure import Figure
+    from tests.unit.test_figure_provenance import plot_namespace
+
+    ns = plot_namespace(tmp_path, monkeypatch)
+    execute_definitions(ns, 57, {"_cp5_analyst_plot_plan"})
+    ns.update(sample_choice="retail_orders", _cp5_budget_boundary_active=lambda: True)
+    ns["get_global_df_registry"]().register_dataframe(
+        ns["pd"].DataFrame({
+            "net_revenue": list(range(180)),
+            "discount_rate": [0.01 * (n % 9) for n in range(180)],
+            "support_tickets": [n % 4 for n in range(180)],
+            "satisfaction_score": [n % 10 for n in range(180)],
+        }), "retail_orders",
+    )
+    plan = ns["_cp5_analyst_plot_plan"]()
+    renders = []
+    save = Figure.savefig
+
+    def observe(figure, *args, **kwargs):
+        axes = figure.axes[0]
+        renders.append((axes.get_title(), len(axes.patches)))
+        return save(figure, *args, **kwargs)
+
+    monkeypatch.setattr(Figure, "savefig", observe)
+    assert ns["_normalize_bins"](16) == 16
+    assert ns["_normalize_bins"]("16") == 16
+    assert ns["_normalize_bins"]("auto") == "auto"
+    with pytest.raises(ValueError, match="positive"):
+        ns["_normalize_bins"](0)
+    for kind, tool, args in [
+        ("histogram", "create_histogram", dict(columns=["net_revenue"], bins=16)),
+        ("scatter", "create_scatter_plot", dict(x="discount_rate", y="net_revenue", alpha=0.68)),
+        ("box", "create_box_plot", dict(group="support_tickets", values="satisfaction_score", rotate_xticks=0)),
+    ]:
+        result = ns[tool].invoke({
+            "type": "tool_call", "id": kind, "name": tool,
+            "args": {"df_id": "retail_orders", **args},
+        })
+        assert Path(json.loads(result.content)["image_path"]).is_file()
+        assert renders[-1][0] == plan[kind]["title"]
+        assert plan[kind]["style"] == "default"
+        if kind == "histogram":
+            assert renders[-1][1] == len(result.artifact["bins"]) == 16
+            assert sum(result.artifact["bins"]) == 180
+
+
+def test_strict_worker_does_not_direct_model_to_use_custom_python(tmp_path):
+    ns, model, state, _ = _viz_retrieval_fixture(tmp_path, [])
+    ns["_cp5_budget_boundary_active"] = lambda: True
+    assert ns["viz_worker"](state)["viz_results"]
+    context = json.loads(next(m.content for m in model._requests[0] if m.name == "runtime_context"))
+    assert "Strict proof only provides" in context["visualization_task"]
+    assert "Never substitute" in context["completion_contract"]
+    for field in ("visualization_task", "completion_contract"):
+        assert "Python" not in context[field]
+        assert "custom_plot_output_path" not in context[field]
+
+
 def test_viz_custom_destination_is_safe_to_copy_into_windows_python(tmp_path):
     from pathlib import PureWindowsPath
 
@@ -4738,3 +4975,58 @@ def test_cleaner_tool_serialization_releases_after_native_exception(tmp_path):
     assert registry.get_dataframe("retail-fixture")["value"].tolist() == [1.0, 2.0, 3.0]
     assert result["cleaning_metadata"] == cleaner_result()
     assert result["data_cleaning_complete"] is True
+
+
+def test_count_bar_canonical_order_and_facade(tmp_path, monkeypatch):
+    import idd_core
+    from idd_tools import render_count_bar
+    from idd_registry import override_global_registry
+    from tests.unit.test_figure_provenance import plot_namespace
+
+    ns = plot_namespace(tmp_path, monkeypatch)
+    registry = ns["get_global_df_registry"]()
+    registry.register_dataframe(ns["pd"].DataFrame({"category": list("ABC")}), "items")
+    with override_global_registry(registry):
+        for order in ("ABC", [["A"], "B", "C"], {"A": 1, "B": 2, "C": 3}):
+            artifact = render_count_bar("items", "category", runtime=ns["RUNTIME"], order=order)
+            assert artifact["status"] == "error"
+            assert "Order must include every observed category" in artifact["reason"]
+            assert "image_path" not in artifact
+        valid = render_count_bar("items", "category", runtime=ns["RUNTIME"], order=("C", "B", "A"))
+    assert valid["categories"] == ["C", "B", "A"]
+    assert valid["counts"] == [1, 1, 1]
+    assert idd_core.render_count_bar is render_count_bar
+    assert "render_count_bar" in idd_core.__all__
+
+
+def test_visible_bar_metadata_is_optional(tmp_path, monkeypatch):
+    from tests.unit.test_figure_provenance import plot_namespace
+
+    ns = plot_namespace(tmp_path, monkeypatch)
+    image = tmp_path / "bar.png"
+    Image.new("RGB", (8, 8)).save(image)
+    artifact = {"image_path": str(image), "plot_type": "bar", "title": "Category counts"}
+    result = ns["_cp5_visible_plot_result"]("saved", artifact)
+    assert json.loads(result) == {"message": "saved", **artifact}
+
+
+@pytest.mark.parametrize(("kind", "bins"), [
+    ("scatter", 16), ("box", 16), ("histogram", None),
+    ("histogram", 0), ("histogram", -1), ("histogram", "auto"),
+])
+def test_strict_retail_revision_rejects_unsupported_bins(kind, bins):
+    ns = {"sample_choice": "retail_orders", "_cp5_budget_boundary_active": lambda: True}
+    execute_definitions(ns, 57, {"_cp5_analyst_plot_plan", "_cp5_analyst_check_plot_plan"})
+    plan = ns["_cp5_analyst_plot_plan"]()
+    defaults = dict(x=None, y=None, bins=None, hue=None, agg=None, query=None,
+                    limit=None, description=None)
+    specs = [
+        idd_state.VizSpec(**FLAGS, df_id="retail_orders", viz_type=key, viz_id=key,
+                          **{**defaults, **fields})
+        for key, fields in plan.items()
+    ]
+    revised = [s.model_copy(update={"bins": 12}) if s.viz_type == "histogram" else s for s in specs]
+    ns["_cp5_analyst_check_plot_plan"](revised, True)
+    invalid = [s.model_copy(update={"bins": bins}) if s.viz_type == kind else s for s in specs]
+    with pytest.raises(ValueError, match="unsupported strict retail"):
+        ns["_cp5_analyst_check_plot_plan"](invalid, True)

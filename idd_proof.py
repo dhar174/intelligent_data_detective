@@ -32,6 +32,7 @@ CANONICAL = (
     "idd_graph",
     "idd_core",
 )
+PROOF_VALIDATOR_FILES = ("validate_run.py", "validate_artifact_quality.py")
 SOURCE_FILES = (
     NOTEBOOK,
     "_patch_notebook.py",
@@ -39,8 +40,7 @@ SOURCE_FILES = (
     "run_notebook_live.py",
     "idd_proof.py",
     "idd_proof_budget.py",
-    "validate_run.py",
-    "validate_artifact_quality.py",
+    *PROOF_VALIDATOR_FILES,
     "memory_config.yaml",
     "tests/trajectory/fixtures/sample_dirty.csv",
 ) + tuple(name + ".py" for name in CANONICAL)
@@ -332,6 +332,29 @@ def child_environment(workspace, scenario, credential_source, environ):
     elif credential_source != "none":
         raise ProofError("CREDENTIAL_SOURCE_INVALID")
     return env
+
+
+def prepare_plot_font_cache(workspace, scenario, expected_python):
+    """Populate the attempt's font cache in a credential-free setup process."""
+    env = child_environment(workspace, scenario, "none", os.environ)
+    # On a cold Linux cache Matplotlib can run fontconfig during its import.
+    # Finish that lookup before Jupyter starts so notebook code stays behind
+    # the same process boundary on every platform.
+    try:
+        subprocess.run(
+            [str(expected_python), "-I", "-B", "-c", "import matplotlib.font_manager"],
+            cwd=workspace,
+            env=env,
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ProofError("PLOT_FONT_CACHE_PREPARATION_FAILED") from exc
+    cache = Path(env["MPLCONFIGDIR"])
+    if not any(p.is_file() and not p.is_symlink() and p.stat().st_size
+               for p in cache.glob("fontlist-v*.json")):
+        raise ProofError("PLOT_FONT_CACHE_MISSING")
 
 
 def verify_kernel(name, expected_python, manager=None):
@@ -814,6 +837,10 @@ async def execute_strict(
         assert_pristine(workspace)
         if "force_raise_errors" not in NotebookClient.class_traits():
             raise ProofError("NBCLIENT_STRICT_CONTROLS_UNAVAILABLE")
+        if budget_guard:
+            current_stage = "plot_font_cache"
+            prepare_plot_font_cache(workspace, env["IDD_SAMPLE_DATASET"], expected_python)
+            current_stage = "initialization"
         evidence.data["nbclient"] = {
             "version": importlib.metadata.version("nbclient"),
             "allow_errors": False,
@@ -1056,8 +1083,46 @@ def associate_outputs(workspace, observations, evidence_directory=None, *, execu
     return run
 
 
+def _validated_scan_receipt(stdout):
+    unavailable = {"status": "UNAVAILABLE", "matched_markers": []}
+    allowed = {
+        "Traceback", "RECOVERY", "W2-BA-finalhop", "W4-", "failed_native",
+        "path_normalized_missing", "GraphRecursionError",
+    }
+    def unique_keys(pairs):
+        record = dict(pairs)
+        if len(record) != len(pairs):
+            raise ValueError("duplicate validator receipt key")
+        return record
+
+    def reject_constant(_value):
+        raise ValueError("invalid JSON constant in validator receipt")
+
+    try:
+        scan = json.loads(
+            stdout, object_pairs_hook=unique_keys, parse_constant=reject_constant
+        )["complete_log_scan"]
+    except (ValueError, TypeError, KeyError):
+        return unavailable
+    if not isinstance(scan, dict) or scan.keys() != {"status", "matched_markers"}:
+        return unavailable
+    markers = scan["matched_markers"]
+    if (
+        not isinstance(markers, list)
+        or any(not isinstance(marker, str) or marker not in allowed for marker in markers)
+        or markers != sorted(set(markers))
+        or scan["status"] != ("FAILED" if markers else "CLEAR")
+    ):
+        return unavailable
+    return scan
+
+
 def run_validators(workspace, run_dir, evidence, *, expected_python):
-    """Run both validators with the attested kernel's interpreter path."""
+    """Run the staged validators with the attested kernel's interpreter."""
+    inventory = evidence.data.get("sources")
+    if not isinstance(inventory, dict) or not all(name in inventory for name in PROOF_VALIDATOR_FILES):
+        raise ProofError("VALIDATOR_SNAPSHOT_MISSING")
+    verify_snapshot(workspace, inventory)
     log = workspace / "notebook_run_log.txt"
     before = run_dir.stat().st_mtime_ns
     evidence.data["run_directory_mtime_ns"] = before
@@ -1071,6 +1136,8 @@ def run_validators(workspace, run_dir, evidence, *, expected_python):
             "--window",
             "180",
             "--json",
+            "--proof-console",
+            str(evidence.directory / "console.log"),
         ],
         [
             str(expected_python),
@@ -1079,6 +1146,7 @@ def run_validators(workspace, run_dir, evidence, *, expected_python):
         ],
     ]
     results = []
+    scan = _validated_scan_receipt(b"")
     for name, command in zip(("validate_run", "validate_artifact_quality"), commands):
         started = utc_now()
         try:
@@ -1095,6 +1163,8 @@ def run_validators(workspace, run_dir, evidence, *, expected_python):
             exit_code = process.returncode
             status = "PASSED" if exit_code == 0 else "FAILED"
             raw_output = (process.stdout or b"") + (process.stderr or b"")
+            if name == "validate_run" and exit_code in (0, 1):
+                scan = _validated_scan_receipt(process.stdout)
         except subprocess.TimeoutExpired as exc:
             exit_code, status = None, "TIMEOUT"
             raw_output = (exc.output or b"") + (exc.stderr or b"")
@@ -1121,21 +1191,14 @@ def run_validators(workspace, run_dir, evidence, *, expected_python):
         evidence.save()
     if run_dir.stat().st_mtime_ns != before:
         raise ProofError("VALIDATION_TIMESTAMP_CHANGED")
+    verify_snapshot(workspace, inventory)
     evidence.data["run_directory_mtime_ns"] = before
     evidence.data["automatic_validation"] = (
         "PASSED" if all(p["exit_code"] == 0 for p in results) else "FAILED"
     )
-    console = (evidence.directory / "console.log").read_text(encoding="utf-8")
-    hits = re.findall(
-        r"Traceback|RECOVERY|W2-BA-finalhop|W4-|failed_native|path_normalized_missing|GraphRecursionError",
-        log.read_text(encoding="utf-8") + console,
-    )
-    evidence.data["complete_log_scan"] = {
-        "matched_markers": sorted(set(hits)),
-        "status": "FAILED" if hits else "CLEAR",
-    }
+    evidence.data["complete_log_scan"] = scan
     evidence.save()
-    return evidence.data["automatic_validation"] == "PASSED" and not hits
+    return evidence.data["automatic_validation"] == "PASSED" and scan["status"] == "CLEAR"
 
 
 def run_proof(args, source):

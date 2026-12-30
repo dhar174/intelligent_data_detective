@@ -209,10 +209,228 @@ def test_pristine_check_refuses_state_created_during_setup(tmp_path, stale):
     assert path.read_text() == "do not delete"
 
 
+@pytest.mark.parametrize("writes_cache", [True, False])
+def test_plot_font_setup_uses_the_attempt_cache_without_credentials(
+    tmp_path, monkeypatch, writes_cache
+):
+    proof = proof_module()
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-credential-for-negative-control")
+
+    def warm(command, *, cwd, env, capture_output, check, timeout):
+        assert command == [
+            sys.executable, "-I", "-B", "-c", "import matplotlib.font_manager"
+        ]
+        assert cwd == tmp_path
+        assert capture_output and check and timeout == 30
+        assert "OPENAI_API_KEY" not in env
+        cache = Path(env["MPLCONFIGDIR"])
+        assert cache == tmp_path / "matplotlib"
+        if writes_cache:
+            (cache / "fontlist-vtest.json").write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(proof.subprocess, "run", warm)
+    if writes_cache:
+        proof.prepare_plot_font_cache(tmp_path, "retail_orders", sys.executable)
+    else:
+        with pytest.raises(proof.ProofError, match="PLOT_FONT_CACHE_MISSING"):
+            proof.prepare_plot_font_cache(tmp_path, "retail_orders", sys.executable)
+
+
 def test_actual_install_flag_is_part_of_kernel_identity(tmp_path):
     proof = proof_module()
     observed = proof.observe_namespace({}, "identity")
     assert "install_flag" in observed
+
+
+REASONING_BLOB = "Ab9_" * 18 + "W4-opaque=="
+
+
+@pytest.mark.parametrize("encoding", [repr, json.dumps])
+def test_opaque_reasoning_value_masks_only_its_value(tmp_path, encoding):
+    from validate_run import load_log_lines_in_window
+
+    record = {
+        "id": "rs_fixture", "summary": [], "type": "reasoning",
+        "content": [{"type": "text", "text": "café with {braces}"}],
+        "index": 0, "encrypted_content": REASONING_BLOB,
+    }
+    line = encoding(record)
+    log = tmp_path / "notebook_run_log.txt"
+    log.write_text(f"12:34:56 {line} [W4-NORECOV]\n", encoding="utf-8")
+    center = datetime(2026, 1, 1, 12, 35).timestamp()
+    lines = load_log_lines_in_window(log, center, 2)
+    assert lines == [(1, f"12:34:56 {line.replace(REASONING_BLOB, '<opaque>')} [W4-NORECOV]")]
+    assert REASONING_BLOB in log.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("console_suffix", "log_suffix", "markers"),
+    [
+        ("", "", []),
+        (" count_bar__abc123.png rendered with 14/12/24 rows counted", "", []),
+        (" [W4-NORECOV]", "", ["W4-"]),
+        (" [W2-BA-finalhop] GraphRecursionError", "", ["GraphRecursionError", "W2-BA-finalhop"]),
+        ("", " Traceback RECOVERY failed_native path_normalized_missing",
+         ["RECOVERY", "Traceback", "failed_native", "path_normalized_missing"]),
+        (" {'encrypted_content': '[W4-NORECOV] failed'}", "", ["W4-"]),
+        (" {'encrypted_content': 'brokenW4-token", "", ["W4-"]),
+        (" {'description': 'otherW4-token'}", "", ["W4-"]),
+        (f" {{'type': 'error', 'id': 'rs_fixture', 'encrypted_content': '{REASONING_BLOB}'}}", "", ["W4-"]),
+        (" {'type': 'reasoning', 'id': 'rs_fixture', 'encrypted_content': 'RECOVERY'}", "", ["RECOVERY"]),
+        (f" {{'encrypted_content': '{REASONING_BLOB}'}}", "", ["W4-"]),
+        (
+            " " + repr({
+                "type": "error",
+                "message": {
+                    "id": "rs_fixture",
+                    "type": "reasoning",
+                    "encrypted_content": REASONING_BLOB,
+                },
+            }),
+            "",
+            ["W4-"],
+        ),
+        (f" {{'type': 'reasoning', 'type': 'error', 'id': 'rs_fixture', 'encrypted_content': '{REASONING_BLOB}'}}", "", ["W4-"]),
+        (f" {{'type': 'reasoning', 'id': 'rs_fixture', 'encrypted_content': '{REASONING_BLOB}', 'message': 'RECOVERY'}}", "", ["RECOVERY"]),
+    ],
+)
+def test_complete_log_scan_masks_opaque_values_but_stops_on_recovery(
+    tmp_path, console_suffix, log_suffix, markers
+):
+    from validate_run import scan_proof_logs
+
+    console = tmp_path / "console.log"
+    pipeline = tmp_path / "notebook_run_log.txt"
+    reasoning = {
+        "id": "rs_fixture", "type": "reasoning", "encrypted_content": REASONING_BLOB
+    }
+    console_text = repr(reasoning) + console_suffix
+    pipeline_text = "12:34:56 " + json.dumps(reasoning) + log_suffix
+    console.write_text(console_text, encoding="utf-8")
+    pipeline.write_text(pipeline_text, encoding="utf-8")
+
+    assert scan_proof_logs(pipeline, console) == {
+        "matched_markers": markers,
+        "status": "FAILED" if markers else "CLEAR",
+    }
+    assert console.read_text(encoding="utf-8") == console_text
+    assert pipeline.read_text(encoding="utf-8") == pipeline_text
+
+
+def stage_validator_snapshot(proof, workspace, evidence):
+    for name in proof.PROOF_VALIDATOR_FILES:
+        source = Path(proof.__file__).with_name(name)
+        (workspace / name).write_bytes(source.read_bytes())
+    evidence.data["sources"] = validator_snapshot(proof, workspace)
+
+
+def validator_snapshot(proof, workspace):
+    return {
+        name: proof.hashes((workspace / name).read_bytes())
+        for name in proof.PROOF_VALIDATOR_FILES
+    }
+
+
+def test_real_validators_reject_incomplete_run(associated_attempt):
+    proof, workspace, directory, _, run, _ = associated_attempt
+    evidence = proof.Evidence(directory, "synthetic-no-key")
+    evidence.data["scenario"] = "sample_dirty"
+    stage_validator_snapshot(proof, workspace, evidence)
+
+    assert not proof.run_validators(
+        workspace, run, evidence, expected_python=sys.executable
+    )
+    assert [v["exit_code"] for v in evidence.data["validators"]] == [1, 1]
+    functional = json.loads((directory / "validate_run.log").read_bytes())
+    assert functional["score"] < functional["total"] == 12
+    assert evidence.data["automatic_validation"] == "FAILED"
+    assert evidence.data["cp5_pass"] is False
+
+
+def test_scan_uses_frozen_validator_even_with_a_shadow_module(
+    associated_attempt, monkeypatch
+):
+    proof, workspace, directory, _, run, _ = associated_attempt
+    evidence = proof.Evidence(directory, "synthetic-no-key")
+    evidence.data["scenario"] = "sample_dirty"
+    stage_validator_snapshot(proof, workspace, evidence)
+    (directory / "console.log").write_text("real [W4-NORECOV] marker", encoding="utf-8")
+    monkeypatch.setitem(
+        sys.modules, "validate_run", SimpleNamespace(mask_encrypted_content=lambda _: "")
+    )
+
+    assert not proof.run_validators(
+        workspace, run, evidence, expected_python=sys.executable
+    )
+    assert evidence.data["complete_log_scan"] == {
+        "status": "FAILED", "matched_markers": ["W4-"]
+    }
+
+
+def test_mutated_validator_snapshot_is_rejected_before_scanning(associated_attempt):
+    proof, workspace, directory, _, run, _ = associated_attempt
+    evidence = proof.Evidence(directory, "synthetic-no-key")
+    evidence.data["scenario"] = "sample_dirty"
+    stage_validator_snapshot(proof, workspace, evidence)
+    (workspace / "validate_run.py").write_bytes(b"changed source")
+
+    with pytest.raises(proof.ProofError, match="SOURCE_SNAPSHOT_MUTATED"):
+        proof.run_validators(workspace, run, evidence, expected_python=sys.executable)
+    assert evidence.data["automatic_validation"] == "NOT_REACHED"
+
+
+@pytest.mark.parametrize("invalid", [
+    b'not JSON',
+    b'[]',
+    b'{}',
+    b'{"complete_log_scan":{"status":"CLEAR","matched_markers":["W4-"]}}',
+    b'{"complete_log_scan":{"status":"FAILED","matched_markers":["unknown"]}}',
+    b'{"complete_log_scan":{"status":"FAILED","status":"CLEAR","matched_markers":[]}}',
+    b'{"complete_log_scan":{"status":"FAILED","matched_markers":["W4-"]},'
+    b'"complete_log_scan":{"status":"CLEAR","matched_markers":[]}}',
+    b'{"other":NaN,"complete_log_scan":{"status":"CLEAR","matched_markers":[]}}',
+])
+def test_unusable_validator_scan_receipt_cannot_pass(
+    associated_attempt, monkeypatch, invalid
+):
+    proof, workspace, directory, _, run, _ = associated_attempt
+    evidence = proof.Evidence(directory, "synthetic-no-key")
+    evidence.data["scenario"] = "sample_dirty"
+    stage_validator_snapshot(proof, workspace, evidence)
+    monkeypatch.setattr(
+        proof.subprocess, "run",
+        lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout=invalid, stderr=b""),
+    )
+
+    assert not proof.run_validators(
+        workspace, run, evidence, expected_python=sys.executable
+    )
+    assert evidence.data["complete_log_scan"] == {
+        "status": "UNAVAILABLE", "matched_markers": []
+    }
+
+
+def test_missing_staged_validator_fails_source_verification(tmp_path):
+    proof = proof_module()
+    frozen = {"validate_run.py": proof.hashes(b"required validator")}
+    with pytest.raises(proof.ProofError, match="SOURCE_SNAPSHOT_MUTATED"):
+        proof.verify_snapshot(tmp_path, frozen)
+
+
+def test_unexpected_validator_exception_propagates(associated_attempt, monkeypatch):
+    proof, workspace, directory, _, run, _ = associated_attempt
+    evidence = proof.Evidence(directory, "synthetic-no-key")
+    evidence.data["scenario"] = "sample_dirty"
+    stage_validator_snapshot(proof, workspace, evidence)
+
+    def unexpected(*args, **kwargs):
+        raise RuntimeError("controlled validator failure")
+
+    monkeypatch.setattr(proof.subprocess, "run", unexpected)
+    with pytest.raises(RuntimeError, match="controlled validator failure"):
+        proof.run_validators(workspace, run, evidence, expected_python=sys.executable)
+    assert evidence.data["automatic_validation"] == "NOT_REACHED"
+    assert evidence.data["cp5_pass"] is False
 
 
 def test_both_validator_failures_are_recorded_without_touching_mtime(tmp_path):
@@ -232,6 +450,7 @@ def test_both_validator_failures_are_recorded_without_touching_mtime(tmp_path):
         )
     evidence = proof.Evidence(evidence_dir, "synthetic-no-key")
     evidence.data["scenario"] = "sample_dirty"
+    evidence.data["sources"] = validator_snapshot(proof, workspace)
     (evidence_dir / "console.log").write_text("synthetic")
     before = run.stat().st_mtime_ns
     assert (
@@ -266,17 +485,20 @@ def test_proof_validators_use_selected_venv(tmp_path, monkeypatch, exit_codes):
             ),
             workspace / proof.NOTEBOOK,
         )
-        for name, code in zip(
-            ("validate_run.py", "validate_artifact_quality.py"), exit_codes
-        ):
+        for name, code in zip(proof.PROOF_VALIDATOR_FILES, exit_codes, strict=True):
+            output = (
+                "print(json.dumps(dict(executable=sys.executable, "
+                "complete_log_scan=dict(status='CLEAR', matched_markers=[]))))\n"
+                if name == "validate_run.py" else "print(sys.executable, flush=True)\n"
+            )
             (workspace / name).write_text(
-                "import sys\n"
-                "print(sys.executable, flush=True)\n"
+                "import json, sys\n"
                 f"assert sys.prefix == {str(environment)!r}\n"
-                f"sys.exit({code})\n",
+                + output
+                + f"sys.exit({code})\n",
                 encoding="utf-8",
             )
-        return {}
+        return validator_snapshot(proof, workspace)
 
     async def synthetic_execution(notebook, *, workspace, evidence, **kwargs):
         assert kwargs["expected_python"] == python
@@ -314,7 +536,11 @@ def test_proof_validators_use_selected_venv(tmp_path, monkeypatch, exit_codes):
     assert [v["exit_code"] for v in record["validators"]] == list(exit_codes)
     for validator in record["validators"]:
         assert validator["command"][0] == str(python)
-        assert Path(validator["output"]["path"]).read_text().strip() == str(python)
+        path = Path(validator["output"]["path"])
+        if path.name == "validate_run.log":
+            assert json.loads(path.read_bytes())["executable"] == str(python)
+        else:
+            assert path.read_text().strip() == str(python)
     assert result == (0 if exit_codes == (0, 0) else 1)
     assert record["automatic_validation"] == ("PASSED" if result == 0 else "FAILED")
     assert record["cp5_pass"] is False
@@ -650,6 +876,7 @@ def test_validator_timeout_still_records_both_attempted_results(
     proof, workspace, directory, _, run, _ = associated_attempt
     evidence = proof.Evidence(directory, "synthetic-no-key")
     evidence.data["scenario"] = "sample_dirty"
+    stage_validator_snapshot(proof, workspace, evidence)
     calls = []
 
     def invoke(command, **kwargs):
@@ -668,3 +895,18 @@ def test_validator_timeout_still_records_both_attempted_results(
     assert len(calls) == 2
     assert evidence.data["validators"][0]["status"] == "TIMEOUT"
     assert evidence.data["validators"][0]["exit_code"] is None
+
+
+@pytest.mark.parametrize("inventory", [None, {}, [], {"validate_run.py": {}}])
+def test_validators_require_both_snapshots(associated_attempt, monkeypatch, inventory):
+    proof, workspace, directory, _, run, _ = associated_attempt
+    evidence = proof.Evidence(directory, "synthetic-no-key")
+    evidence.data["scenario"] = "sample_dirty"
+    if inventory is not None:
+        evidence.data["sources"] = inventory
+    monkeypatch.setattr(proof.subprocess, "run", lambda *a, **kw: pytest.fail("validator launched"))
+
+    with pytest.raises(proof.ProofError, match="VALIDATOR_SNAPSHOT_MISSING"):
+        proof.run_validators(workspace, run, evidence, expected_python=sys.executable)
+    assert evidence.data["automatic_validation"] == "NOT_REACHED"
+    assert evidence.data["cp5_pass"] is False

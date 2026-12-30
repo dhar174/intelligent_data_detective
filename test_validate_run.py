@@ -209,3 +209,79 @@ def test_w14_patched_notebook_is_committed_and_marked():
     assert "W14G-FW-DEFERRED-VIZ" in source
     assert "W14H-VIZ-JOIN-UNION" in source
     assert "retail_orders" in source
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_reasoning_mask_with_prose_apostrophe(nested):
+    opaque = "Ab9_" * 18 + "W4-opaque=="
+    reasoning = {"id": "rs_fixture", "type": "reasoning", "encrypted_content": opaque}
+    record = {"type": "error", "msg": "it's {quoted}", "body": reasoning} if nested else reasoning
+    line = f"12:34:56 couldn't parse {record!r}"
+    expected = line if nested else line.replace(opaque, "<opaque>")
+    assert vr.mask_encrypted_content(line) == expected
+    assert bool(vr.PROOF_MARKER_RE.search(expected)) is nested
+
+
+@pytest.mark.parametrize("prefix", ["", "b", "rb"])
+@pytest.mark.parametrize(("quote", "encode"), [('"', repr), ("'", json.dumps)])
+def test_quoted_diagnostic_reasoning_shape_retains_marker(prefix, quote, encode):
+    opaque = "Ab9_" * 18 + "W4-opaque=="
+    reasoning = {"id": "rs_fixture", "type": "reasoning", "encrypted_content": opaque}
+    line = f"12:34:56 ERROR: couldn't parse raw={prefix}{quote}{encode(reasoning)}{quote}"
+    masked = vr.mask_encrypted_content(line)
+    assert masked == line
+    assert vr.PROOF_MARKER_RE.search(masked)
+
+
+def test_leading_apostrophe_does_not_hide_nested_error_marker():
+    opaque = "Ab9_" * 18 + "W4-opaque=="
+    reasoning = {"id": "rs_fixture", "type": "reasoning", "encrypted_content": opaque}
+    record = {"@type": "error", "body": reasoning}
+    line = f"12:34:56 ERROR: 'cause {record!r}"
+    masked = vr.mask_encrypted_content(line)
+    assert masked == line
+    assert vr.PROOF_MARKER_RE.search(masked)
+
+
+@pytest.mark.parametrize(
+    "line_factory",
+    [
+        lambda r: f'12:34:56 ERROR: raw="""{json.dumps(r)}"""',
+        lambda r: f'12:34:56 ERROR: raw="""\n{json.dumps(r)}\n"""',
+        lambda r: f'''12:34:56 ERROR: raw=\'\'\'{json.dumps(r)}\'\'\'''',
+        lambda r: (
+            f'12:34:56 ERROR: \'cause {{"a": "}}}}", "msg": "users\' error", '
+            f'"body": {json.dumps(r)}}}'
+        ),
+    ],
+)
+def test_triple_quoted_and_braced_prose_quotes_retain_markers(line_factory):
+    opaque = "Ab9_" * 18 + "W4-opaque=="
+    reasoning = {"id": "rs_fixture", "type": "reasoning", "encrypted_content": opaque}
+    line = line_factory(reasoning)
+    masked = vr.mask_encrypted_content(line)
+    assert masked == line
+    assert vr.PROOF_MARKER_RE.search(masked)
+
+
+def test_multiline_error_preserves_body_and_masks_next_provider_record(tmp_path):
+    opaque = "Ab9_" * 18 + "W4-opaque=="
+    reasoning = {"id": "rs_fixture", "type": "reasoning", "encrypted_content": opaque}
+    error = f'12:34:56 ERROR: {{\n  "type": "error",\n  "body":\n  {json.dumps(reasoning)}\n}}\n'
+    provider = f"12:34:57 INFO: {reasoning!r}\n"
+    pipeline = tmp_path / "pipeline.log"
+    console = tmp_path / "console.log"
+    pipeline.write_text(error + provider, encoding="utf-8")
+    console.write_text(provider, encoding="utf-8")
+    assert vr.mask_encrypted_content(error + provider) == error + provider.replace(opaque, "<opaque>")
+    assert vr.scan_proof_logs(pipeline, console) == {"status": "FAILED", "matched_markers": ["W4-"]}
+
+
+def test_c9_collapses_count_bars_with_distinct_uuids_and_contents(tmp_path):
+    figs = tmp_path / "figures"
+    figs.mkdir()
+    for digit in ("a", "b", "c"):
+        _make_png(figs / f"count_bar__{digit * 32}.png", digit.encode())
+    assert vr.slug_of("count_bar__0123456789ABCDEF0123456789ABCDEF.png") == "count_bar"
+    criteria = vr.evaluate(tmp_path, LOG, window_min=10**6)
+    assert not next(c for c in criteria if c.id == 9).pass_
