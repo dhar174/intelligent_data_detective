@@ -23,6 +23,10 @@ AVAILABLE = {
 COMPLETE = {**AVAILABLE, "policy": "complete_case", "b_denominator": 50, "ranking": "B>C"}
 AVAILABLE_LINE = "- Ranking claim | available_case | B=31/53 | C=30/50 | C>B"
 COMPLETE_LINE = "- Ranking claim | complete_case | B=31/50 | C=30/50 | B>C"
+COMPARISON_PROSE = (
+    "B<C for available cases.",
+    "B<C for available cases, but B>C for complete cases.",
+)
 
 
 class RankingFidelityTests(unittest.TestCase):
@@ -177,16 +181,31 @@ class RankingFidelityTests(unittest.TestCase):
             self.result()
 
     def test_less_than_comparison_in_prose_does_not_hide_plain_claims(self):
-        self.write_outputs(lines=("B<C for available cases.", "", AVAILABLE_LINE, COMPLETE_LINE))
-        self.assertEqual(self.result()["status"], "PASS")
+        for prose in COMPARISON_PROSE:
+            with self.subTest(prose=prose):
+                self.write_outputs(lines=(prose, "", AVAILABLE_LINE, COMPLETE_LINE))
+                self.assertEqual(self.result()["status"], "PASS")
 
     def test_less_than_comparison_does_not_hide_a_visible_wrong_duplicate(self):
         wrong_claim = COMPLETE_LINE.replace("B=31/50", "B=31/53")
+        for prose in COMPARISON_PROSE:
+            with self.subTest(prose=prose):
+                self.write_outputs(
+                    lines=(AVAILABLE_LINE, COMPLETE_LINE, "", prose, "", wrong_claim)
+                )
+                with self.assertRaisesRegex(ValueError, "report repeats complete_case"):
+                    self.result()
+
+    def test_inline_html_container_excludes_wrapped_claims(self):
         self.write_outputs(lines=(
-            AVAILABLE_LINE, COMPLETE_LINE, "", "B<C for available cases.", "", wrong_claim,
+            'Example <span title="x > y" hidden>',
+            AVAILABLE_LINE,
+            "</span>",
+            COMPLETE_LINE,
         ))
-        with self.assertRaisesRegex(ValueError, "report repeats complete_case"):
-            self.result()
+        self.assertEqual(self.result()["required_coverage"]["missing"], [
+            {"policy": "available_case", "source": "report"},
+        ])
 
     def test_nested_raw_html_examples_do_not_supply_report_coverage(self):
         self.write_outputs(lines=(

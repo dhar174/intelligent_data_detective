@@ -22,14 +22,23 @@ REPORT_CLAIM = re.compile(
     r"B=([0-9]+)/([0-9]+) \| C=([0-9]+)/([0-9]+) \| (B>C|C>B|B=C)"
 )
 FENCE = re.compile(r"^ {0,3}(~{3,}|`{3,})(.*)$")
-HTML_BLOCK_START = re.compile(r"^ {0,3}<[A-Za-z][\w-]*(?=[ \t/>]|$)")
-INLINE_HTML = re.compile(r"""<!--|<[A-Za-z][\w-]*(?=[ \t/>])(?:[^<>"']|"[^"]*"|'[^']*')*>""")
-HTML_TAG = re.compile(r"[A-Za-z][\w-]*")
+# Track containers that can enclose raw report content and named custom elements.
+# A bare group name following < is a comparison, not an HTML container.
+HTML_CONTAINER = (
+    r"(?:address|article|aside|blockquote|caption|center|code|colgroup|dd|details|dialog"
+    r"|div|dl|dt|fieldset|figcaption|figure|footer|form|frameset|h[1-6]|head|header"
+    r"|hgroup|html|iframe|legend|li|listing|main|menu|nav|noscript|object|ol|optgroup"
+    r"|option|p|picture|pre|script|section|select|span|style|summary|svg|table|tbody"
+    r"|td|template|textarea|tfoot|th|thead|title|tr|ul|video|xmp|[A-Za-z][\w]*-[\w-]+)"
+)
+HTML_TAG = re.compile(HTML_CONTAINER, re.IGNORECASE)
+HTML_BLOCK_START = re.compile(rf"^ {{0,3}}<{HTML_CONTAINER}(?=[ \t/>]|$)", re.IGNORECASE)
+INLINE_HTML = re.compile(
+    rf"""<!--|<{HTML_CONTAINER}(?=[ \t/>])(?:[^<>"']|"[^"]*"|'[^']*')*>""",
+    re.IGNORECASE,
+)
 INDENTED_CODE = re.compile(r"^(?: {4}| {0,3}\t)")
 INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
-VOID_HTML_TAGS = frozenset(
-    "area base br col embed hr img input link meta param source track wbr".split()
-)
 
 
 def _reference(fixture):
@@ -110,7 +119,7 @@ class _RawHTMLBlock(HTMLParser):
         return bool(self.open_tags or self.rawdata)
 
     def handle_starttag(self, tag, attrs):
-        if HTML_TAG.fullmatch(tag) and tag not in VOID_HTML_TAGS:
+        if HTML_TAG.fullmatch(tag):
             self.open_tags.append(tag)
 
     def handle_endtag(self, tag):
