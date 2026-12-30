@@ -26,6 +26,8 @@ COMPLETE_LINE = "- Ranking claim | complete_case | B=31/50 | C=30/50 | B>C"
 COMPARISON_PROSE = (
     "B<C for available cases.",
     "B<C for available cases, but B>C for complete cases.",
+    "<!-- note --> B<C for available cases.",
+    "<!-- note --> B<C for available cases, but B>C for complete cases.",
 )
 
 
@@ -206,6 +208,17 @@ class RankingFidelityTests(unittest.TestCase):
         self.assertEqual(self.result()["required_coverage"]["missing"], [
             {"policy": "available_case", "source": "report"},
         ])
+
+    def test_standalone_and_comment_prefixed_html_blocks_exclude_wrapped_claims(self):
+        for tag in ("canvas", "body", "strong", "button", "audio"):
+            for prefix in ("", "<!-- note -->"):
+                with self.subTest(tag=tag, prefix=prefix):
+                    self.write_outputs(lines=(
+                        f"{prefix}<{tag} hidden>", AVAILABLE_LINE, f"</{tag}>", COMPLETE_LINE,
+                    ))
+                    self.assertEqual(self.result()["required_coverage"]["missing"], [
+                        {"policy": "available_case", "source": "report"},
+                    ])
 
     def test_nested_raw_html_examples_do_not_supply_report_coverage(self):
         self.write_outputs(lines=(
