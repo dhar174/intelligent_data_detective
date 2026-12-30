@@ -49,12 +49,16 @@ TRACEBACK_RE = re.compile(r"Traceback")
 FINAL_RE = re.compile(r"\bFINAL\b")
 FINAL_FLAGS_RE = re.compile(r"viz=True\s+report=True")
 
-# A word-adjacent apostrophe can be prose. Recognize single-quoted log
-# strings at a boundary, including repr prefixes, and recognize double
-# quotes even after a word.
+# A word-adjacent apostrophe can be prose. Recognize triple-quoted and
+# single-quoted log strings at a boundary, including repr prefixes, and
+# recognize double quotes even after a word.
 _PROSE_TOKEN = re.compile(
-    r"""(?<!\w)(?i:br|rb|fr|rf|[bruf])?'(?:[^'\\\r\n]|\\.)*'(?!\w)"""
-    r"""|"(?:[^"\\\r\n]|\\.)*"(?!\w)|\{"""
+    r"(?<!\w)(?i:br|rb|fr|rf|[bruf])?'''(?:[^\\\r\n]|\\.)*?'''(?!\w)"
+    r'|(?<!\w)(?i:br|rb|fr|rf|[bruf])?"""(?:[^\\\r\n]|\\.)*?"""(?!\w)'
+    r"|(?<!\w)(?i:br|rb|fr|rf|[bruf])?'''"
+    r'|"""'
+    r"|(?<!\w)(?i:br|rb|fr|rf|[bruf])?'(?:[^'\\\r\n]|\\.)*'(?!\w)"
+    r'|"(?:[^"\\\r\n]|\\.)*"(?!\w)|\{'
 )
 # Only use this pattern inside a mapping. A bare quote means the literal
 # was incomplete and the rest of the line must remain visible to the scanner.
@@ -154,12 +158,16 @@ def _mask_log_record(text: str) -> str:
             if token[0] == "{":
                 start = token.start()
                 depth = 1
-            elif token[0].count("{") > token[0].count("}") or (
-                token[0].rfind("{") > token[0].rfind("}")
+            elif (
+                "{" in token[0]
+                or (
+                    token[0].endswith(('"""', "'''"))
+                    and len(token[0].lstrip("bBrRuUfF")) == 3
+                )
             ):
-                # A prose quote may have paired with a mapping key. Keep
-                # the ambiguous remainder visible rather than masking a
-                # possible nested diagnostic.
+                # A prose quote containing '{' or an unclosed triple quote may
+                # span into a mapping or quoted diagnostic. Keep the ambiguous
+                # remainder visible rather than masking a possible error record.
                 break
             continue
 

@@ -243,6 +243,27 @@ def test_leading_apostrophe_does_not_hide_nested_error_marker():
     assert vr.PROOF_MARKER_RE.search(masked)
 
 
+@pytest.mark.parametrize(
+    "line_factory",
+    [
+        lambda r: f'12:34:56 ERROR: raw="""{json.dumps(r)}"""',
+        lambda r: f'12:34:56 ERROR: raw="""\n{json.dumps(r)}\n"""',
+        lambda r: f'''12:34:56 ERROR: raw=\'\'\'{json.dumps(r)}\'\'\'''',
+        lambda r: (
+            f'12:34:56 ERROR: \'cause {{"a": "}}}}", "msg": "users\' error", '
+            f'"body": {json.dumps(r)}}}'
+        ),
+    ],
+)
+def test_triple_quoted_and_braced_prose_quotes_retain_markers(line_factory):
+    opaque = "Ab9_" * 18 + "W4-opaque=="
+    reasoning = {"id": "rs_fixture", "type": "reasoning", "encrypted_content": opaque}
+    line = line_factory(reasoning)
+    masked = vr.mask_encrypted_content(line)
+    assert masked == line
+    assert vr.PROOF_MARKER_RE.search(masked)
+
+
 def test_multiline_error_preserves_body_and_masks_next_provider_record(tmp_path):
     opaque = "Ab9_" * 18 + "W4-opaque=="
     reasoning = {"id": "rs_fixture", "type": "reasoning", "encrypted_content": opaque}
